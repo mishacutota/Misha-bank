@@ -1,0 +1,23 @@
+const fs = require('fs');
+global.window = {};
+const store = {};
+global.localStorage = { getItem: k => store[k]||null, setItem: (k,v)=>{store[k]=v;}, removeItem: k=>{delete store[k];} };
+global.fetch = fetch;
+eval(fs.readFileSync('/workspace/js/skins.js','utf8'));
+eval(fs.readFileSync('/workspace/js/store.js','utf8'));
+const S = global.window.BankStore;
+(async () => {
+  await S.pull();
+  const r = await S.register('depuser','1234','dev-dep');
+  console.log('reg', r.ok);
+  const key = r.key;
+  await S.adjustUserBalance(key, 5000, 'add');
+  await S.login('depuser','1234');
+  const d = await S.depositMoney(key, 1000); console.log('deposit', JSON.stringify(d));
+  const u = S.getUser(key); console.log('after deposit', u.balance, u.deposit);
+  const w = await S.withdrawDeposit(key, 300); console.log('withdraw', JSON.stringify(w));
+  const u2 = S.getUser(key); console.log('after withdraw', u2.balance, u2.deposit);
+  await S.login('admin','9898');
+  await S.deleteUser('depuser');
+  console.log('cleaned');
+})();

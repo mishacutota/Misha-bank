@@ -11,15 +11,22 @@
   const STARTER_BALANCE = 1000;
   const DAILY_BONUS = 500;
   const DAY_MS = 24 * 60 * 60 * 1000;
-  const HOUR_MS = 60 * 60 * 1000;
-  const DEPOSIT_RATE_PER_HOUR = 0.0003472; // 0.03472% в час
 
   function createEmptyDb() {
-    return { version: 3, rev: 0, users: {}, history: [], devices: {} };
+    return { version: 3, rev: 0, users: {}, history: [], devices: {}, marketListings: [], shopDate: '', shopStock: {} };
   }
 
   function normalizeNick(nick) {
     return String(nick || '').trim().toLowerCase();
+  }
+  function normalizeCards(cards) {
+    const out = {};
+    if (!cards || typeof cards !== 'object') return out;
+    for (const [k, v] of Object.entries(cards)) {
+      const n = Number(v);
+      if (Number.isFinite(n) && n > 0) out[String(k)] = Math.floor(n);
+    }
+    return out;
   }
 
   function normalizeUser(user, fallbackNick) {
@@ -37,9 +44,9 @@
       avatar: (user && typeof user.avatar === 'string' && !user.avatar.toLowerCase().startsWith('data')) ? [...user.avatar.trim()].slice(0, 4).join('') : '',
       lastWorkEarnAt: Number.isFinite(user && user.lastWorkEarnAt) ? user.lastWorkEarnAt : 0,
       workEarnHourStart: Number.isFinite(user && user.workEarnHourStart) ? user.workEarnHourStart : 0,
-      workEarnedThisHour: Number.isFinite(user && user.workEarnedThisHour) ? user.workEarnedThisHour : 0,
-      workLevel: (Number.isFinite(user && user.workLevel) && user.workLevel >= 1 && user.workLevel <= 5) ? Math.floor(user.workLevel) : 1,
-      workLimitLevel: (Number.isFinite(user && user.workLimitLevel) && user.workLimitLevel >= 1 && user.workLimitLevel <= 5) ? Math.floor(user.workLimitLevel) : 1,
+       workEarnedThisHour: Number.isFinite(user && user.workEarnedThisHour) ? user.workEarnedThisHour : 0,
+       workHourlyLevel: (Number.isFinite(user && user.workHourlyLevel) && user.workHourlyLevel >= 0 && user.workHourlyLevel <= 5) ? Math.floor(user.workHourlyLevel) : 0,
+       workLevel: (Number.isFinite(user && user.workLevel) && user.workLevel >= 1 && user.workLevel <= 5) ? Math.floor(user.workLevel) : 1,
       totalEarned: Number.isFinite(user && user.totalEarned) && user.totalEarned >= 0 ? Math.floor(user.totalEarned) : 0,
       totalTaps: Number.isFinite(user && user.totalTaps) && user.totalTaps >= 0 ? Math.floor(user.totalTaps) : 0,
       gamesPlayed: Number.isFinite(user && user.gamesPlayed) && user.gamesPlayed >= 0 ? Math.floor(user.gamesPlayed) : 0,
@@ -60,12 +67,11 @@
       questsClaimed: Array.isArray(user && user.questsClaimed) ? user.questsClaimed.filter(v => typeof v === 'string').slice(0, 20) : [],
        recentRecipients: Array.isArray(user && user.recentRecipients) ? user.recentRecipients.filter(v => typeof v === 'string').slice(0, 3) : [],
        deposit: Number.isFinite(user && user.deposit) && user.deposit >= 0 ? Math.floor(user.deposit) : 0,
-      depositPending: Number.isFinite(user && user.depositPending) && user.depositPending >= 0 ? Math.floor(user.depositPending) : 0,
        depositLastAccrual: Number.isFinite(user && user.depositLastAccrual) ? user.depositLastAccrual : 0,
        hourlyLevel: (Number.isFinite(user && user.hourlyLevel) && user.hourlyLevel >= 0 && user.hourlyLevel <= 5) ? Math.floor(user.hourlyLevel) : 0,
        hourlyRate: Number.isFinite(user && user.hourlyRate) && user.hourlyRate >= 0 ? Math.floor(user.hourlyRate) : 0,
        hourlyLastAccrual: Number.isFinite(user && user.hourlyLastAccrual) ? user.hourlyLastAccrual : 0,
-      hourlyPending: Number.isFinite(user && user.hourlyPending) && user.hourlyPending >= 0 ? Math.floor(user.hourlyPending) : 0
+       cards: (user && user.cards && typeof user.cards === 'object') ? normalizeCards(user.cards) : {}
     };
   }
 
@@ -102,11 +108,26 @@
           };
         })
        : [];
-    if (raw.devices && typeof raw.devices === 'object') {
+     if (raw.devices && typeof raw.devices === 'object') {
       for (const [dev, nicks] of Object.entries(raw.devices)) {
         if (Array.isArray(nicks)) db.devices[dev] = nicks.filter(v => typeof v === 'string').slice(0, 10);
       }
     }
+    // market listings
+    db.marketListings = Array.isArray(raw.marketListings) ? raw.marketListings.filter(l => l && typeof l === 'object' && typeof l.id === 'string' && typeof l.skinId === 'string').slice(-200).map(l => ({
+      id: l.id,
+      sellerKey: String(l.sellerKey || ''),
+      sellerNick: String(l.sellerNick || ''),
+      skinId: l.skinId,
+      price: Number.isFinite(l.price) && l.price > 0 ? Math.floor(l.price) : 0,
+      createdAt: Number.isFinite(l.createdAt) ? l.createdAt : Date.now(),
+      status: ['active','sold','cancelled'].includes(l.status) ? l.status : 'active',
+      buyerKey: typeof l.buyerKey === 'string' ? l.buyerKey : '',
+      buyerNick: typeof l.buyerNick === 'string' ? l.buyerNick : ''
+    })) : [];
+    // shop stock (daily)
+    db.shopDate = typeof raw.shopDate === 'string' ? raw.shopDate : '';
+    db.shopStock = (raw.shopStock && typeof raw.shopStock === 'object') ? raw.shopStock : {};
     return db;
   }
 
@@ -191,24 +212,33 @@
     return false;
   }
 
+  // Сериализация всех записей: операции не перекрываются, нет потерянных обновлений.
+  let writeQueue = Promise.resolve();
   async function withLatest(mutator, attempts) {
-    attempts = attempts || 3;
-    for (let i = 0; i < attempts; i++) {
-      await pull();
-      let result;
-      try { result = mutator(); } catch (e) { result = { ok: false, error: String(e && e.message || e) }; }
-      if (!result || result.ok === false) {
-        if (result && result.error) return result;
-        return { ok: false, error: 'Не удалось выполнить действие.' };
+    // ждём предыдущую операцию
+    const prev = writeQueue;
+    let resolveQueue;
+    writeQueue = new Promise(r => { resolveQueue = r; });
+    await prev;
+    try {
+      attempts = attempts || 2;
+      for (let i = 0; i < attempts; i++) {
+        await pull();
+        let result;
+        try { result = mutator(); } catch (e) { result = { ok: false, error: String(e && e.message || e) }; }
+        if (!result || result.ok === false) {
+          if (result && result.error) return result;
+          return { ok: false, error: 'Не удалось выполнить действие.' };
+        }
+        db.rev = (db.rev || 0) + 1;
+        const pushed = await push();
+        if (pushed) return result;
+        // push не прошёл — пробуем ещё раз со свежими данными
       }
-      db.rev = (db.rev || 0) + 1;
-      const expectedRev = db.rev;
-      const pushed = await push();
-      if (!pushed) continue;
-      const verified = await verifyWrite(expectedRev);
-      if (verified) return result;
+      return { ok: false, error: 'Общая база не ответила. Проверь интернет и попробуй снова.' };
+    } finally {
+      resolveQueue();
     }
-    return { ok: false, error: 'Общая база не ответила. Проверь интернет и попробуй снова.' };
   }
 
   function total(value) {
@@ -224,7 +254,7 @@
 
   function addHistory(entry) {
     db.history.push({ ...entry, at: Date.now() });
-    if (db.history.length > 500) db.history = db.history.slice(-500);
+    if (db.history.length > 200) db.history = db.history.slice(-200);
   }
 
   function publicUser(user) {
@@ -236,10 +266,6 @@
       dailyEnabled: (typeof user.dailyEnabled === 'boolean') ? user.dailyEnabled : true,
       avatar: typeof user.avatar === 'string' ? user.avatar : '',
       workLevel: user.workLevel || 1,
-      workLimitLevel: user.workLimitLevel || 1,
-      lastWorkEarnAt: user.lastWorkEarnAt || 0,
-      workEarnHourStart: user.workEarnHourStart || 0,
-      workEarnedThisHour: user.workEarnedThisHour || 0,
       totalEarned: user.totalEarned || 0,
       totalTaps: user.totalTaps || 0,
       gamesPlayed: user.gamesPlayed || 0,
@@ -252,13 +278,13 @@
       questsProgress: user.questsProgress || { taps:0, earned:0, games:0, wins:0, upgrades:0, daily:0 },
       questsClaimed: Array.isArray(user.questsClaimed) ? user.questsClaimed.slice() : [],
        recentRecipients: Array.isArray(user.recentRecipients) ? user.recentRecipients.slice(0, 3) : [],
+       workHourlyLevel: user.workHourlyLevel || 0,
        deposit: user.deposit || 0,
        depositLastAccrual: user.depositLastAccrual || 0,
-       depositPending: user.depositPending || 0,
        hourlyLevel: user.hourlyLevel || 0,
        hourlyRate: user.hourlyRate || 0,
-       hourlyLastAccrual: user.hourlyLastAccrual || 0,
-       hourlyPending: user.hourlyPending || 0
+        hourlyLastAccrual: user.hourlyLastAccrual || 0,
+        cards: user.cards || {}
     };
   }
 
@@ -300,7 +326,7 @@
           return { ok: false, error: 'С этого устройства можно создать не более 2 аккаунтов.' };
         }
       }
-      const user = { nick: clean, pin: String(pin), createdAt: Date.now(), balance: STARTER_BALANCE, lastDailyAt: 0, dailyEnabled: true, avatar: '', recentRecipients: [], deviceId: dev, totalEarned: 0, totalSent: 0, totalTaps: 0, gamesPlayed: 0, gamesWon: 0, totalGambled: 0, biggestWin: 0, dailyCount: 0, workLevel: 1, lastWorkEarnAt: 0, workEarnHourStart: 0, workEarnedThisHour: 0, achievements: [], questsDay: 0, questsProgress: {}, questsClaimed: [] };
+      const user = { nick: clean, pin: String(pin), createdAt: Date.now(), balance: STARTER_BALANCE, lastDailyAt: 0, dailyEnabled: true, avatar: '', recentRecipients: [], deviceId: dev, totalEarned: 0, totalSent: 0, totalTaps: 0, gamesPlayed: 0, gamesWon: 0, totalGambled: 0, biggestWin: 0, dailyCount: 0, workLevel: 1, workHourlyLevel: 0, lastWorkEarnAt: 0, workEarnHourStart: 0, workEarnedThisHour: 0, achievements: [], questsDay: 0, questsProgress: {}, questsClaimed: [], cards: {} };
       db.users[key] = user;
       if (dev) db.devices[dev].push(key);
       addHistory({ type: 'mint', userKey: key, peer: '', amount: STARTER_BALANCE, memo: 'Стартовый баланс' });
@@ -395,44 +421,38 @@
     });
   }
 
-  // Начисляет проценты в «накопители». На баланс они попадают только вручную,
-  // чтобы сумма в интерфейсе всегда совпадала с тем, что реально можно забрать.
   function accrueUser(user) {
     if (!user) return;
     const now = Date.now();
-
-    // проценты по депозиту
-    if (!user.depositLastAccrual) user.depositLastAccrual = now;
-    if ((user.deposit || 0) > 0) {
-      const perHour = user.deposit * DEPOSIT_RATE_PER_HOUR;
-      const elapsed = now - user.depositLastAccrual;
-      if (perHour > 0 && elapsed > 0) {
-        const whole = Math.floor(perHour * elapsed / HOUR_MS);
-        if (whole > 0) {
-          user.depositPending = (user.depositPending || 0) + whole;
-          // сдвигаем отметку только на «оплаченное» время — дробный остаток не теряется
-          user.depositLastAccrual += Math.round((whole / perHour) * HOUR_MS);
+    // deposit interest: 0.03472% per hour
+    if (user.deposit > 0) {
+      if (!user.depositLastAccrual) user.depositLastAccrual = now;
+      const hours = (now - user.depositLastAccrual) / 3600000;
+      if (hours > 0) {
+        const interest = Math.floor(user.deposit * 0.0003472 * hours);
+        if (interest > 0) {
+          user.deposit += interest;
+          user.totalEarned = (user.totalEarned || 0) + interest;
         }
+        user.depositLastAccrual = now;
       }
     } else {
       user.depositLastAccrual = now;
-      if (!Number.isFinite(user.depositPending)) user.depositPending = 0;
     }
-
-    // пассивный доход
-    if (!user.hourlyLastAccrual) user.hourlyLastAccrual = now;
-    if ((user.hourlyRate || 0) > 0) {
-      const elapsed = now - user.hourlyLastAccrual;
-      if (elapsed > 0) {
-        const whole = Math.floor(user.hourlyRate * elapsed / HOUR_MS);
-        if (whole > 0) {
-          user.hourlyPending = (user.hourlyPending || 0) + whole;
-          user.hourlyLastAccrual += Math.round((whole / user.hourlyRate) * HOUR_MS);
+    // passive hourly income
+    if (user.hourlyRate > 0) {
+      if (!user.hourlyLastAccrual) user.hourlyLastAccrual = now;
+      const hours = (now - user.hourlyLastAccrual) / 3600000;
+      if (hours > 0) {
+        const earned = Math.floor(user.hourlyRate * hours);
+        if (earned > 0) {
+          user.balance += earned;
+          user.totalEarned = (user.totalEarned || 0) + earned;
         }
+        user.hourlyLastAccrual = now;
       }
     } else {
       user.hourlyLastAccrual = now;
-      if (!Number.isFinite(user.hourlyPending)) user.hourlyPending = 0;
     }
   }
 
@@ -442,41 +462,7 @@
       const user = db.users[k];
       if (!user) return { ok: false };
       accrueUser(user);
-      return { ok: true, balance: user.balance, deposit: user.deposit, pending: user.depositPending || 0, hourlyPending: user.hourlyPending || 0 };
-    });
-  }
-
-  async function claimDepositInterest(key) {
-    const k = normalizeNick(key);
-    return withLatest(() => {
-      const user = db.users[k];
-      if (!user) return { ok: false, error: 'Профиль не найден.' };
-      accrueUser(user);
-      const amount = Math.floor(user.depositPending || 0);
-      if (amount <= 0) return { ok: false, error: 'Пока нечего забирать: проценты копятся за каждый час.' };
-      user.depositPending -= amount;
-      user.balance += amount;
-      user.totalEarned = (user.totalEarned || 0) + amount;
-      const newAch = checkAchievements(user);
-      addHistory({ type: 'in', userKey: k, peer: 'депозит', amount, memo: 'Проценты по депозиту на баланс' });
-      return { ok: true, amount, balance: user.balance, deposit: user.deposit, pending: user.depositPending, newAchievements: newAch };
-    });
-  }
-
-  async function claimHourlyIncome(key) {
-    const k = normalizeNick(key);
-    return withLatest(() => {
-      const user = db.users[k];
-      if (!user) return { ok: false, error: 'Профиль не найден.' };
-      accrueUser(user);
-      const amount = Math.floor(user.hourlyPending || 0);
-      if (amount <= 0) return { ok: false, error: 'Пока нечего забирать: доход копится за каждый час.' };
-      user.hourlyPending -= amount;
-      user.balance += amount;
-      user.totalEarned = (user.totalEarned || 0) + amount;
-      const newAch = checkAchievements(user);
-      addHistory({ type: 'in', userKey: k, peer: 'пассивный доход', amount, memo: 'Пассивный доход на баланс' });
-      return { ok: true, amount, balance: user.balance, pending: user.hourlyPending, newAchievements: newAch };
+      return { ok: true, balance: user.balance, deposit: user.deposit, earned: 0 };
     });
   }
 
@@ -646,6 +632,19 @@
     });
   }
 
+  // Смена ПИН-кода админом без знания старого
+  async function adminSetPin(targetKey, newPin) {
+    const key = normalizeNick(targetKey);
+    if (key === 'admin') return { ok: false, error: 'Пароль админа менять нельзя.' };
+    if (!/^\d{4,6}$/.test(String(newPin || ''))) return { ok: false, error: 'ПИН-код должен содержать 4–6 цифр.' };
+    return withLatest(() => {
+      const user = db.users[key];
+      if (!user) return { ok: false, error: 'Пользователь не найден.' };
+      user.pin = String(newPin);
+      return { ok: true };
+    });
+  }
+
   async function setAvatar(userKey, avatar) {
     const key = normalizeNick(userKey);
     let raw = (typeof avatar === 'string') ? avatar.trim() : '';
@@ -675,15 +674,10 @@
 
   const WORK_UPGRADE_COSTS = [0, 500, 1500, 4000, 10000];
   const WORK_REWARDS = [1, 2, 3, 5, 8];
+  const WORK_HOURLY_LIMIT_LEVELS = [60, 120, 200, 350, 600, 1000];
+  const WORK_HOURLY_LIMIT_COSTS = [0, 800, 2000, 5000, 12000, 30000];
+  function workHourlyLimitForLevel(lvl) { return WORK_HOURLY_LIMIT_LEVELS[Math.min(Math.max(lvl||0,0),5)] || 60; }
   function workRewardForLevel(lvl) { return WORK_REWARDS[Math.min(Math.max((lvl||1)-1,0),4)] || 1; }
-
-  // Лимит заработка в «Работе» за час: уровень 1..5.
-  const WORK_HOURLY_LIMITS = [60, 120, 240, 500, 1000];
-  const WORK_LIMIT_COSTS = [0, 1000, 3000, 8000, 20000];
-  function workHourlyLimit(user) {
-    const lvl = (user && Number.isFinite(user.workLimitLevel)) ? Math.floor(user.workLimitLevel) : 1;
-    return WORK_HOURLY_LIMITS[Math.min(Math.max(lvl - 1, 0), WORK_HOURLY_LIMITS.length - 1)];
-  }
 
   function ensureQuestsDay(user) {
     if (!user) return;
@@ -737,9 +731,9 @@
         user.workEarnHourStart = now;
         user.workEarnedThisHour = 0;
       }
-      const hourLimit = workHourlyLimit(user);
-      if ((user.workEarnedThisHour || 0) + amt > hourLimit) {
-        return { ok: false, error: 'Лимит заработка в час достигнут (' + hourLimit + ' @). Улучши лимит или отдохни.' };
+      const limit = workHourlyLimitForLevel(user.workHourlyLevel || 0);
+      if ((user.workEarnedThisHour || 0) + amt > limit) {
+        return { ok: false, error: 'Лимит заработка в час достигнут (' + limit + ' @). Отдохни или улучши лимит.' };
       }
       if (!Number.isFinite(user.balance)) user.balance = 0;
       user.balance += amt;
@@ -752,26 +746,7 @@
       user.questsProgress.earned = (user.questsProgress.earned || 0) + amt;
       addHistory({ type: 'in', userKey: key, peer: 'работа', amount: amt, memo: 'Заработок в «Работе»' });
       const newAch = checkAchievements(user);
-      return { ok: true, amount: amt, balance: user.balance, limit: hourLimit, newAchievements: newAch };
-    });
-  }
-
-  async function buyWorkLimitUpgrade(userKey) {
-    const key = normalizeNick(userKey);
-    return withLatest(() => {
-      const user = db.users[key];
-      if (!user || key === 'admin') return { ok: false, error: 'Профиль не найден.' };
-      const lvl = user.workLimitLevel || 1;
-      if (lvl >= WORK_LIMIT_COSTS.length) return { ok: false, error: 'Максимальный лимит уже куплен.' };
-      const cost = WORK_LIMIT_COSTS[lvl];
-      if ((user.balance || 0) < cost) return { ok: false, error: 'Недостаточно @.' };
-      user.balance -= cost;
-      user.workLimitLevel = lvl + 1;
-      ensureQuestsDay(user);
-      user.questsProgress.upgrades = (user.questsProgress.upgrades || 0) + 1;
-      const newAch = checkAchievements(user);
-      addHistory({ type: 'out', userKey: key, peer: 'магазин', amount: cost, memo: 'Улучшение лимита работы до ' + workHourlyLimit(user) + ' @/час' });
-      return { ok: true, level: user.workLimitLevel, limit: workHourlyLimit(user), cost, newAchievements: newAch };
+      return { ok: true, amount: amt, balance: user.balance, newAchievements: newAch };
     });
   }
 
@@ -793,6 +768,175 @@
     });
   }
 
+  async function buyWorkHourlyLimitUpgrade(userKey) {
+    const key = normalizeNick(userKey);
+    return withLatest(() => {
+      const user = db.users[key];
+      if (!user || key === 'admin') return { ok: false, error: 'Профиль не найден.' };
+      if ((user.workHourlyLevel || 0) >= 5) return { ok: false, error: 'Максимальный лимит.' };
+      const nextLevel = (user.workHourlyLevel || 0) + 1;
+      const cost = WORK_HOURLY_LIMIT_COSTS[nextLevel];
+      if (user.balance < cost) return { ok: false, error: 'Недостаточно @.' };
+      user.balance -= cost;
+      user.workHourlyLevel = nextLevel;
+      ensureQuestsDay(user);
+      user.questsProgress.upgrades = (user.questsProgress.upgrades || 0) + 1;
+      const newAch = checkAchievements(user);
+      addHistory({ type: 'out', userKey: key, peer: 'магазин', amount: cost, memo: 'Увеличение лимита работы до ' + workHourlyLimitForLevel(nextLevel) + ' @/ч' });
+      return { ok: true, level: nextLevel, limit: workHourlyLimitForLevel(nextLevel), cost, newAchievements: newAch };
+    });
+  }
+
+  function catalogSkin(id) {
+    const cat = (typeof window !== 'undefined' && Array.isArray(window.SKINS_CATALOG)) ? window.SKINS_CATALOG : [];
+    return cat.find(c => c.id === id) || null;
+  }
+  function todayKey() {
+    const d = new Date();
+    return d.getFullYear() + '-' + (d.getMonth()+1) + '-' + d.getDate();
+  }
+  function ensureShopStock() {
+    const tk = todayKey();
+    if (db.shopDate !== tk) {
+      db.shopDate = tk;
+      db.shopStock = {};
+      const cat = (typeof window !== 'undefined' && Array.isArray(window.SKINS_CATALOG)) ? window.SKINS_CATALOG : [];
+      for (const c of cat) db.shopStock[c.id] = c.stock || 1;
+    }
+    if (!db.shopStock || typeof db.shopStock !== 'object') db.shopStock = {};
+  }
+  async function getCardsCatalog() {
+    await pull();
+    return (typeof window !== 'undefined' && Array.isArray(window.SKINS_CATALOG)) ? window.SKINS_CATALOG : [];
+  }
+  async function getUserCards(key) {
+    await accruePassive(key);
+    const u = db.users[normalizeNick(key)];
+    return u ? (u.cards || {}) : {};
+  }
+  async function buyShopCard(userKey, skinId) {
+    const key = normalizeNick(userKey);
+    const skin = catalogSkin(skinId);
+    if (!skin) return { ok: false, error: 'Карточка не найдена.' };
+    return withLatest(() => {
+      ensureShopStock();
+      const user = db.users[key];
+      if (!user || key === 'admin') return { ok: false, error: 'Профиль не найден.' };
+      const stock = db.shopStock[skinId];
+      if (!Number.isFinite(stock) || stock <= 0) return { ok: false, error: 'В магазине закончилось.' };
+      if (user.balance < skin.value) return { ok: false, error: 'Недостаточно @.' };
+      user.balance -= skin.value;
+      user.cards = user.cards || {};
+      user.cards[skinId] = (user.cards[skinId] || 0) + 1;
+      db.shopStock[skinId] = stock - 1;
+      addHistory({ type: 'out', userKey: key, peer: 'магазин', amount: skin.value, memo: 'Покупка карточки ' + skin.name });
+      return { ok: true, skin, balance: user.balance };
+    });
+  }
+  async function listCardForSale(userKey, skinId, price) {
+    const key = normalizeNick(userKey);
+    const skin = catalogSkin(skinId);
+    const p = Number(price);
+    if (!skin) return { ok: false, error: 'Карточка не найдена.' };
+    if (!Number.isInteger(p) || p <= 0) return { ok: false, error: 'Неверная цена.' };
+    return withLatest(() => {
+      const user = db.users[key];
+      if (!user || key === 'admin') return { ok: false, error: 'Профиль не найден.' };
+      if (!(user.cards && user.cards[skinId] > 0)) return { ok: false, error: 'У вас нет этой карточки.' };
+       user.cards = user.cards || {};
+       user.cards[skinId] = (user.cards[skinId] || 0) - 1;
+       if (user.cards[skinId] <= 0) delete user.cards[skinId];
+      const listing = { id: 'L' + Date.now().toString(36) + Math.random().toString(36).slice(2,6), sellerKey: key, sellerNick: user.nick, skinId, price: p, createdAt: Date.now(), status: 'active', buyerKey: '', buyerNick: '' };
+      db.marketListings.push(listing);
+      addHistory({ type: 'out', userKey: key, peer: 'рынок', amount: 0, memo: 'Выставлено на продажу: ' + skin.name });
+      return { ok: true, listing };
+    });
+  }
+  async function buyMarketListing(userKey, listingId) {
+    const key = normalizeNick(userKey);
+    return withLatest(() => {
+      const buyer = db.users[key];
+      if (!buyer || key === 'admin') return { ok: false, error: 'Профиль не найден.' };
+      const listing = db.marketListings.find(l => l.id === listingId);
+      if (!listing || listing.status !== 'active') return { ok: false, error: 'Лот не найден.' };
+      if (listing.sellerKey === key) return { ok: false, error: 'Это ваш лот.' };
+      const skin = catalogSkin(listing.skinId);
+      if (!skin) return { ok: false, error: 'Карточка не найдена.' };
+      if (buyer.balance < listing.price) return { ok: false, error: 'Недостаточно @.' };
+      const seller = db.users[listing.sellerKey];
+      buyer.balance -= listing.price;
+      buyer.cards = buyer.cards || {};
+      buyer.cards[listing.skinId] = (buyer.cards[listing.skinId] || 0) + 1;
+      if (seller) { seller.balance = (seller.balance || 0) + listing.price; }
+      listing.status = 'sold';
+      listing.buyerKey = key;
+      listing.buyerNick = buyer.nick;
+      addHistory({ type: 'out', userKey: key, peer: listing.sellerNick, amount: listing.price, memo: 'Покупка на рынке: ' + skin.name });
+      if (seller) addHistory({ type: 'in', userKey: listing.sellerKey, peer: buyer.nick, amount: listing.price, memo: 'Продажа на рынке: ' + skin.name });
+      return { ok: true, listing, skin, balance: buyer.balance };
+    });
+  }
+  async function cancelMarketListing(userKey, listingId) {
+    const key = normalizeNick(userKey);
+    return withLatest(() => {
+      const user = db.users[key];
+      if (!user) return { ok: false, error: 'Профиль не найден.' };
+      const listing = db.marketListings.find(l => l.id === listingId);
+      if (!listing || listing.status !== 'active') return { ok: false, error: 'Лот не найден.' };
+      if (listing.sellerKey !== key) return { ok: false, error: 'Не ваш лот.' };
+      const skin = catalogSkin(listing.skinId);
+      user.cards = user.cards || {};
+      user.cards[listing.skinId] = (user.cards[listing.skinId] || 0) + 1;
+      listing.status = 'cancelled';
+      addHistory({ type: 'in', userKey: key, peer: 'рынок', amount: 0, memo: 'Снят с продажи: ' + (skin ? skin.name : listing.skinId) });
+      return { ok: true };
+    });
+  }
+  function getMarketListings() {
+    // только активные лоты: снятые и проданные не должны «висеть» в списке
+    return (db.marketListings || []).filter(l => l && l.status === 'active').slice().reverse();
+  }
+  function getShopStockInfo() {
+    ensureShopStock();
+    return { date: db.shopDate, stock: { ...(db.shopStock || {}) } };
+  }
+  // Шанс апгрейда: мягкая кривая по отношению номиналов + бонус за количество карточек.
+  // 1 карточка 1@ → 10@  ≈ 63%, 1@ → 100@ ≈ 50%, 1@ → 1000@ ≈ 40%
+  function upgradeChance(fromValue, toValue, count) {
+    const from = Math.max(1, Number(fromValue) || 1);
+    const to = Math.max(from + 1, Number(toValue) || (from + 1));
+    const ratio = from / to;
+    const base = Math.min(0.90, Math.max(0.18, Math.pow(ratio, 0.22)));
+    const n = Math.max(1, Math.min(10, Math.floor(Number(count) || 1)));
+    const bonus = 1 + 0.28 * (n - 1); // каждая доп. карточка заметно повышает шанс
+    return Math.min(0.95, Math.max(0.05, base * bonus));
+  }
+  async function upgradeCard(userKey, fromSkinId, toSkinId, count) {
+    const key = normalizeNick(userKey);
+    const fromSkin = catalogSkin(fromSkinId);
+    const toSkin = catalogSkin(toSkinId);
+    if (!fromSkin || !toSkin) return { ok: false, error: 'Карточка не найдена.' };
+    if (fromSkin.value >= toSkin.value) return { ok: false, error: 'Цель должна быть дороже.' };
+    const n = Math.max(1, Math.min(10, Math.floor(Number(count) || 1)));
+    return withLatest(() => {
+      const user = db.users[key];
+      if (!user || key === 'admin') return { ok: false, error: 'Профиль не найден.' };
+      const owned = (user.cards && user.cards[fromSkinId]) || 0;
+      if (owned < n) return { ok: false, error: 'Нужно ' + n + ' шт. «' + fromSkin.name + '», у вас ' + owned + '.' };
+      const chance = upgradeChance(fromSkin.value, toSkin.value, n);
+      const success = Math.random() < chance;
+      user.cards[fromSkinId] -= n;
+      if (user.cards[fromSkinId] <= 0) delete user.cards[fromSkinId];
+      let got = null;
+      if (success) {
+        user.cards = user.cards || {};
+        user.cards[toSkinId] = (user.cards[toSkinId] || 0) + 1;
+        got = toSkin;
+      }
+      addHistory({ type: success ? 'in' : 'out', userKey: key, peer: 'апгрейд', amount: 0, memo: (success ? 'Успех: ' : 'Провал: ') + n + '× ' + fromSkin.name + ' → ' + toSkin.name });
+      return { ok: true, success, chance, count: n, from: fromSkin, to: toSkin, got };
+    });
+  }
   async function playCoinFlip(userKey, amount, choice) {
     const amt = Number(amount);
     if (!Number.isInteger(amt) || amt < 1) return { ok: false, error: 'Неверная ставка.' };
@@ -957,25 +1101,33 @@
     grantCards,
     grantBalance,
     changePin,
+    adminSetPin,
     setAvatar,
     setDailyEnabled,
     workEarn,
     buyWorkUpgrade,
+    buyWorkHourlyLimitUpgrade,
+    workHourlyLimitForLevel,
     workRewardForLevel,
     accruePassive,
-    claimDepositInterest,
-    claimHourlyIncome,
     depositMoney,
     withdrawDeposit,
     buyHourlyUpgrade,
-    buyWorkLimitUpgrade,
-    workHourlyLimit,
-    WORK_HOURLY_LIMITS,
-    WORK_LIMIT_COSTS,
     HOURLY_UPGRADE_COSTS,
     HOURLY_UPGRADE_RATES,
     playCoinFlip,
     playDice,
+    getCardsCatalog,
+    getUserCards,
+    buyShopCard,
+    listCardForSale,
+    buyMarketListing,
+    cancelMarketListing,
+    getMarketListings,
+    getShopStockInfo,
+    upgradeCard,
+    upgradeChance,
+    catalogSkin,
     getQuests,
     claimQuest,
     getAchievements: (key) => {

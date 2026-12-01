@@ -927,9 +927,91 @@ body {
 .ach-icon { font-size: 14px; }
 .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
 .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
-.stat strong { color: var(--gold); font-size: 18px; }
+.stat strong { color: var(--gold); font-size: 18px; }/* cards */
+.cards-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 10px 0; }
+.card-tile { background: var(--card, #1e1e2e); border-radius: 14px; padding: 10px; text-align: center; border: 1px solid rgba(255,255,255,.08); }
+.card-emoji { font-size: 2.2rem; }
+.card-name { font-weight: 700; font-size: .85rem; margin: 4px 0; }
+.card-rarity { font-size: .75rem; opacity: .8; }
+.card-value { font-size: .8rem; color: #ffd166; }
+.card-count, .card-stock { font-size: .75rem; opacity: .7; margin-top: 2px; }
+.rarity-common { box-shadow: 0 0 0 1px #aaa; }
+.rarity-uncommon { box-shadow: 0 0 0 1px #4caf50; }
+.rarity-rare { box-shadow: 0 0 0 1px #2196f3; }
+.rarity-epic { box-shadow: 0 0 0 1px #9c27b0; }
+.rarity-legendary { box-shadow: 0 0 0 1px #ff9800; }
+.rarity-mythic { box-shadow: 0 0 0 2px #ff1744; animation: glow 2s infinite; }
+@keyframes glow { 0%,100%{box-shadow:0 0 8px #ff1744;}50%{box-shadow:0 0 18px #ff1744;} }
+.upgrade-box { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+.market-list { display: flex; flex-direction: column; gap: 8px; }
+.market-row { background: var(--card,#1e1e2e); border-radius: 10px; padding: 8px 10px; }
+.btn.small { padding: 4px 8px; font-size: .8rem; }
+.section-title.small { font-size: .95rem; margin-top: 12px; }
+/* Market cards */
+.market-card { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); }
+.market-card-head { display: flex; gap: 12px; align-items: center; }
+.market-card-head .card-emoji { font-size: 2rem; line-height: 1; }
+.market-card-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.market-card-name { font-weight: 700; font-size: 14px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.market-card-meta { font-size: 11.5px; color: var(--muted); }
+.market-card-meta strong { color: var(--gold); }
+.market-own { font-size: 10px; text-transform: uppercase; letter-spacing: .08em; padding: 2px 6px; border-radius: 999px; background: rgba(91,188,255,.16); color: var(--gold); font-weight: 700; }
+.market-card-price { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+.market-card-price strong { font-size: 20px; color: var(--gold); font-weight: 800; }
+.market-delta { font-size: 11.5px; padding: 2px 7px; border-radius: 999px; background: rgba(255,255,255,.06); }
+.market-card-actions { display: flex; gap: 8px; }
+.market-card-actions .btn { flex: 1; }
+.market-profit-up { color: #ff6b6b; }
+.market-profit-down { color: #4caf50; }
 
-.btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
-.work-limit { margin-top: 16px; padding-top: 14px; border-top: 1px solid rgba(91,188,255,0.16); display: flex; flex-direction: column; gap: 8px; }
-.work-limit-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-.work-limit-head strong { color: var(--gold); }
+/* апгрейд */
+.upgrade-chance-row { display: flex; justify-content: space-between; align-items: center; }
+.upgrade-chance-row strong { font-size: 18px; color: var(--gold); }
+.upgrade-bar { height: 8px; border-radius: 999px; background: rgba(255,255,255,.08); overflow: hidden; }
+.upgrade-bar-fill { height: 100%; width: 0%; border-radius: 999px; background: #4caf50; transition: width .25s ease, background-color .25s ease; }
+.upgrade-bar-fill.mid { background: #ffb300; }
+.upgrade-bar-fill.bad { background: #ff5252; }
+/* универсальные поля ввода (селекты/инпуты карточного раздела) */
+.input {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--text);
+  padding: 11px 13px;
+  font-size: 15px;
+  font-family: inherit;
+  outline: none;
+  width: 100%;
+  min-width: 0;
+  transition: border-color .2s, box-shadow .2s;
+  appearance: none;
+  -webkit-appearance: none;
+}
+select.input {
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 18px) 50%, calc(100% - 13px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  padding-right: 34px;
+}
+.input:focus { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(91,188,255,.18); }
+.input::placeholder { color: var(--muted); opacity: .7; }
+
+.market-sell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 150px);
+  gap: 10px;
+  align-items: end;
+  margin: 10px 0 14px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+.market-sell .field { margin: 0; min-width: 0; }
+.market-sell .field > span { font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.market-sell-hint { grid-column: 1 / -1; margin: 0; }
+.market-sell .btn { grid-column: 1 / -1; width: 100%; }
+@media (max-width: 420px) {
+  .market-sell { grid-template-columns: 1fr; }
+}
