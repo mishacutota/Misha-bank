@@ -5,7 +5,7 @@
   const SESSION_KEY = 'misha-bank-session-v1';
   const store = window.BankStore;
   const el = (id) => document.getElementById(id);
-  const state = { key: null, user: null, sendAmount: 0, adminTargetKey: '', adminAmount: 0, mode: 'login', nextDailyAt: 0, busy: false, isAdmin: false, lastRecipient: '', netDown: false, workTaps: 0, settingsOpen: false, pendingAvatar: '', sessionEarned: 0 };
+  const state = { key: null, user: null, sendAmount: 0, adminTargetKey: '', adminAmount: 0, mode: 'login', nextDailyAt: 0, busy: false, isAdmin: false, lastRecipient: '', netDown: false, workTaps: 0, settingsOpen: false, pendingAvatar: '', sessionEarned: 0, shopRarity: 'all' };
   const number = (value) => new Intl.NumberFormat('ru-RU').format(value);
   let toastTimer = null;
   let dailyTimer = null;
@@ -30,8 +30,6 @@
     state.busy = value;
     const submit = el('auth-submit');
     if (submit) submit.disabled = value;
-    const send = el('btn-send');
-    if (send) send.disabled = value || send.disabled;
   }
 
   function setMode(mode) {
@@ -240,9 +238,17 @@
 
   function renderWallet() {
     if (!state.user) return;
-    const balance = store.total(state.user);
+    const u = state.user;
     const grid = el('wallet-grid');
-    if (grid) grid.innerHTML = `<div class="empty">Твой баланс: ${number(balance)} @</div>`;
+    if (grid) {
+      const cardsCount = Object.values(u.cards || {}).reduce((a, b) => a + (Number(b) || 0), 0);
+      grid.innerHTML = `
+        <div class="mini-stat"><span class="muted small">На депозите</span><strong>${number(u.deposit || 0)} @</strong></div>
+        <div class="mini-stat"><span class="muted small">Пассивный доход</span><strong>${number(u.hourlyRate || 0)} @/ч</strong></div>
+        <div class="mini-stat"><span class="muted small">Карточек</span><strong>${number(cardsCount)} шт.</strong></div>
+        <div class="mini-stat"><span class="muted small">Уровень работы</span><strong>${u.workLevel || 1} ур.</strong></div>
+      `;
+    }
 
     const history = store.getHistory(state.key);
     if (!history.length) {
@@ -252,11 +258,14 @@
     el('history-list').innerHTML = history.map(item => {
       const amount = item.amount || 0;
       let label = item.memo;
-      if (item.type === 'out') label = `→ ${item.peer}`;
-      if (item.type === 'in') label = `← ${item.peer}`;
+      if (item.type === 'out' && item.memo === 'Перевод') label = `→ ${item.peer}`;
+      if (item.type === 'in' && item.memo === 'Перевод') label = `← ${item.peer}`;
       if (item.type === 'daily') label = 'Ежедневный бонус';
       if (item.type === 'mint') label = 'Стартовый баланс';
       const sign = item.type === 'out' ? '−' : '+';
+      const amountHtml = amount > 0
+        ? `<span class="hist-amount">${sign}${number(amount)} @</span>`
+        : `<span class="hist-amount hist-neutral">🃏</span>`;
       const msg = item.message ? `<div class="hist-message">💬 ${escapeHtml(item.message)}</div>` : '';
       let peerAvatar = '';
       if (item.peer) {
@@ -274,7 +283,7 @@
             <small>${new Date(item.at).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</small>
             ${msg}
           </div>
-          <span class="hist-amount">${sign}${number(amount)} @</span>
+          ${amountHtml}
         </li>`;
     }).join('');
   }
@@ -323,10 +332,13 @@
     const earnedEl = el('work-earned');
     if (earnedEl) earnedEl.textContent = `${number(state.sessionEarned || 0)} @`;
     const lvl = state.user.workLevel || 1;
+    const reward = store.workRewardForLevel ? store.workRewardForLevel(lvl) : 1;
     const lvlEl = el('work-level-label');
     if (lvlEl) lvlEl.textContent = lvl;
     const rewardEl = el('work-reward-label');
-    if (rewardEl) rewardEl.textContent = store.workRewardForLevel ? store.workRewardForLevel(lvl) : 1;
+    if (rewardEl) rewardEl.textContent = reward;
+    const hintEl = el('work-reward-hint');
+    if (hintEl) hintEl.textContent = number(reward);
     const costEl = el('work-upgrade-cost');
     if (costEl) {
       const nextCost = store.workUpgradeCost ? store.workUpgradeCost(lvl + 1) : 0;
@@ -341,8 +353,15 @@
     const hl = state.user.workHourlyLevel || 0;
     const hlEl = el('work-hourly-level-label');
     if (hlEl) hlEl.textContent = hl;
+    const limit = store.workHourlyLimitForLevel ? store.workHourlyLimitForLevel(hl) : 60;
     const hlLimitEl = el('work-hourly-limit-label');
-    if (hlLimitEl) hlLimitEl.textContent = store.workHourlyLimitForLevel ? store.workHourlyLimitForLevel(hl) : 60;
+    if (hlLimitEl) hlLimitEl.textContent = limit;
+    const now = Date.now();
+    const hourExpired = !state.user.workEarnHourStart || (now - state.user.workEarnHourStart > 3600000);
+    const earnedThisHour = hourExpired ? 0 : (state.user.workEarnedThisHour || 0);
+    const remainingLimit = Math.max(0, limit - earnedThisHour);
+    const remLimitEl = el('work-remaining-limit');
+    if (remLimitEl) remLimitEl.textContent = `${number(remainingLimit)} / ${number(limit)} @`;
     const hlCostEl = el('work-hourly-upgrade-cost');
     if (hlCostEl) {
       const nextCost = store.workHourlyLimitUpgradeCost ? store.workHourlyLimitUpgradeCost(hl + 1) : 0;
@@ -353,23 +372,6 @@
       const nextCost = store.workHourlyLimitUpgradeCost ? store.workHourlyLimitUpgradeCost(hl + 1) : 0;
       btnHl.disabled = state.busy || hl >= 1000 || (state.user.balance || 0) < nextCost;
       btnHl.textContent = hl >= 1000 ? 'Макс' : 'Улучшить';
-    }
-    // passive income in work tab
-    const incLvl = state.user.hourlyLevel || 0;
-    const incLvlEl = el('work-hourly-income-level');
-    if (incLvlEl) incLvlEl.textContent = incLvl;
-    const incRateEl = el('work-hourly-income-rate');
-    if (incRateEl) incRateEl.textContent = number(state.user.hourlyRate || 0);
-    const incCostEl = el('work-hourly-income-cost');
-    if (incCostEl) {
-      const nextCost = store.hourlyUpgradeCost ? store.hourlyUpgradeCost(incLvl + 1) : 0;
-      incCostEl.textContent = (incLvl >= 1000) ? 'макс' : number(nextCost);
-    }
-    const btnInc = el('btn-hourly-upgrade');
-    if (btnInc) {
-      const nextCost = store.hourlyUpgradeCost ? store.hourlyUpgradeCost(incLvl + 1) : 0;
-      btnInc.disabled = state.busy || incLvl >= 1000 || (state.user.balance || 0) < nextCost;
-      btnInc.textContent = incLvl >= 1000 ? 'Макс' : 'Улучшить';
     }
   }
 
@@ -384,11 +386,11 @@
     const lvl = u.workLevel || 1;
     const lvlEl = el('work-level'); if (lvlEl) lvlEl.textContent = lvl;
     const rewEl = el('work-reward'); if (rewEl) rewEl.textContent = store.workRewardForLevel(lvl);
-    const costs = [0,500,1500,4000,10000];
+    const nextWorkCost = store.workUpgradeCost ? store.workUpgradeCost(lvl + 1) : 0;
     const costEl = el('upgrade-cost');
-    if (costEl) costEl.textContent = (lvl >= 5) ? 'макс' : number(costs[lvl]);
+    if (costEl) costEl.textContent = (lvl >= 1000) ? 'макс' : number(nextWorkCost);
     const btnUp = el('btn-upgrade');
-    if (btnUp) btnUp.disabled = state.busy || lvl >= 5 || (u.balance || 0) < (lvl < 5 ? costs[lvl] : 0);
+    if (btnUp) btnUp.disabled = state.busy || lvl >= 1000 || (u.balance || 0) < nextWorkCost;
 
     // quests
     const qres = store.getQuests(state.key);
@@ -468,7 +470,7 @@
     const nextCost = store.hourlyUpgradeCost ? store.hourlyUpgradeCost(lvl + 1) : 0;
     const costEl = el('hourly-cost');
     if (costEl) costEl.textContent = (lvl >= 1000) ? 'макс' : number(nextCost);
-    const btnUp = el('btn-hourly-upgrade');
+    const btnUp = el('btn-deposit-hourly-upgrade');
     if (btnUp) btnUp.disabled = state.busy || lvl >= 1000 || (u.balance || 0) < nextCost;
     // accrued estimate
     const now = Date.now();
@@ -489,14 +491,15 @@
     const totalCards = Object.values(cards).reduce((a,b)=>a+b,0);
     if (cntEl) cntEl.textContent = number(totalCards);
 
+    const cat = await store.getCardsCatalog();
+    const byId = Object.fromEntries(cat.map(c => [c.id, c]));
+
     // inventory
     const inv = el('cards-inventory');
     if (inv) {
-      const cat = await store.getCardsCatalog();
-      const byId = Object.fromEntries(cat.map(c=>[c.id,c]));
-      const entries = Object.entries(cards);
+      const entries = Object.entries(cards).filter(([, count]) => count > 0);
       if (!entries.length) {
-        inv.innerHTML = '<p class="muted small">Нет карточек. Купи в магазине.</p>';
+        inv.innerHTML = '<p class="muted small empty-inline">Нет карточек. Купи в магазине.</p>';
       } else {
         inv.innerHTML = entries.map(([id,count]) => {
           const c = byId[id];
@@ -517,16 +520,15 @@
     const toSel = el('upgrade-to');
     const cntSel = el('upgrade-count');
     if (fromSel && toSel) {
-      const cat = await store.getCardsCatalog();
       const ownedIds = Object.keys(cards).filter(id => cards[id] > 0);
-      const ownedCards = ownedIds.map(id => cat.find(c=>c.id===id)).filter(Boolean);
+      const ownedCards = ownedIds.map(id => byId[id]).filter(Boolean);
       const prevFrom = fromSel.value;
       fromSel.innerHTML = ownedCards.map(c => `<option value="${c.id}">${c.emoji} ${escapeHtml(c.name)} (${number(c.value)} @) ×${cards[c.id]}</option>`).join('') || '<option value="">нет карточек</option>';
       if (prevFrom && ownedIds.includes(prevFrom)) fromSel.value = prevFrom;
 
       const updateTo = () => {
         const fromId = fromSel.value;
-        const fromSkin = cat.find(c=>c.id===fromId);
+        const fromSkin = byId[fromId];
         const prevTo = toSel.value;
         const targets = cat.filter(c => !fromSkin || c.value > fromSkin.value);
         toSel.innerHTML = targets.map(c => `<option value="${c.id}">${c.emoji} ${escapeHtml(c.name)} (${number(c.value)} @)</option>`).join('');
@@ -547,8 +549,8 @@
       };
 
       const updateChance = () => {
-        const fromSkin = cat.find(c=>c.id===fromSel.value);
-        const toSkin = cat.find(c=>c.id===toSel.value);
+        const fromSkin = byId[fromSel.value];
+        const toSkin = byId[toSel.value];
         const n = cntSel ? (Number(cntSel.value) || 1) : 1;
         const chanceEl = el('upgrade-chance');
         const barEl = el('upgrade-bar-fill');
@@ -575,15 +577,21 @@
       updateTo();
     }
 
-    // shop
+    // shop filters + list
+    const shopFilters = el('shop-filters');
+    if (shopFilters) {
+      shopFilters.querySelectorAll('.filter-chip').forEach(chip => {
+        chip.classList.toggle('active', chip.dataset.rarity === state.shopRarity);
+      });
+    }
     const shopNote = el('shop-stock-note');
     const shopList = el('shop-list');
     const stockInfo = store.getShopStockInfo();
-    if (shopNote) shopNote.textContent = 'Ассортимент обновляется раз в сутки. Дата: ' + stockInfo.date;
+    if (shopNote) shopNote.textContent = 'Ассортимент обновляется раз в сутки · ' + stockInfo.date;
     if (shopList) {
-      const cat = await store.getCardsCatalog();
       const stock = stockInfo.stock || {};
-      shopList.innerHTML = cat.map(c => {
+      const filtered = state.shopRarity === 'all' ? cat : cat.filter(c => c.rarity === state.shopRarity);
+      shopList.innerHTML = filtered.map(c => {
         const st = stock[c.id] || 0;
         return `<div class="card-tile rarity-${c.rarity}">
           <div class="card-emoji">${c.emoji}</div>
@@ -591,7 +599,7 @@
           <div class="card-rarity">${c.rarityEmoji} ${c.rarityLabel}</div>
           <div class="card-value">${number(c.value)} @</div>
           <div class="card-stock">осталось: ${st}</div>
-          <button class="btn small" data-buy-card="${c.id}" ${st<=0?'disabled':''} type="button">Купить</button>
+          <button class="btn primary small" data-buy-card="${c.id}" ${st<=0?'disabled':''} type="button">Купить</button>
         </div>`;
       }).join('');
       shopList.querySelectorAll('button[data-buy-card]').forEach(btn => {
@@ -600,7 +608,7 @@
           setBusy(true);
           const r = await store.buyShopCard(state.key, btn.dataset.buyCard);
           setBusy(false);
-          if (r.ok) { state.user = store.getUser(state.key); toast('🛒 Куплено: ' + r.skin.name); renderCards(); }
+          if (r.ok) { state.user = store.getUser(state.key); toast('🛒 Куплено: ' + r.skin.name); renderHeader(); renderCards(); }
           else toast(r.error, true);
         });
       });
@@ -609,8 +617,6 @@
     // market sell select
     const sellSel = el('market-sell-card');
     if (sellSel) {
-      const cat = await store.getCardsCatalog();
-      const byId = Object.fromEntries(cat.map(c => [c.id, c]));
       const ownedIds = Object.keys(cards).filter(id => byId[id] && cards[id] > 0);
       const prev = sellSel.value;
       sellSel.innerHTML = ownedIds.map(id => {
@@ -642,8 +648,6 @@
     const mList = el('market-listings');
     if (mList) {
       const listings = store.getMarketListings();
-      const cat = await store.getCardsCatalog();
-      const byId = Object.fromEntries(cat.map(c=>[c.id,c]));
       if (!listings.length) {
         mList.innerHTML = '<p class="muted small">Лотов нет.</p>';
       } else {
@@ -1086,8 +1090,6 @@
     if (btnChangePin) btnChangePin.addEventListener('click', changePin);
     const btnSaveDaily = el('btn-save-daily');
     if (btnSaveDaily) btnSaveDaily.addEventListener('click', saveDailySetting);
-    const btnRefreshData = el('btn-refresh-data');
-    if (btnRefreshData) btnRefreshData.addEventListener('click', () => syncFromServer(true));
   }
 
   // Work clicker with anti-autoclicker
@@ -1135,6 +1137,7 @@
         const earnedEl = el('work-earned');
         if (earnedEl) earnedEl.textContent = `${number(state.sessionEarned)} @`;
         renderHeader();
+        renderWork();
         toast('⛏️ +' + reward + ' @ заработано!');
         setWorkStatus('Отлично! +' + reward + ' @ начислено.', false);
         if (result.newAchievements && result.newAchievements.length) {
@@ -1166,15 +1169,6 @@
         const r = await store.buyWorkHourlyLimitUpgrade(state.key);
         setBusy(false);
         if (r.ok) { state.user = store.getUser(state.key); toast('⏱ Лимит в час: ' + r.limit); renderWork(); renderHeader(); }
-        else toast(r.error, true);
-      });
-      const btnHr = el('btn-hourly-upgrade');
-      if (btnHr) btnHr.addEventListener('click', async () => {
-        if (state.busy) return;
-        setBusy(true);
-        const r = await store.buyHourlyUpgrade(state.key);
-        setBusy(false);
-        if (r.ok) { state.user = store.getUser(state.key); toast('⏱ Пассивный доход: ' + number(r.rate) + ' @/час'); renderWork(); renderDeposit(); renderHeader(); }
         else toast(r.error, true);
       });
    }
@@ -1306,14 +1300,15 @@
           toast('💸 Забрано ' + number(r2.amount) + ' @ процентов');
         } else toast(r2.error, true);
       });
-     const btnHr = el('btn-hourly-upgrade');
+     const btnHr = el('btn-deposit-hourly-upgrade');
      if (btnHr) btnHr.addEventListener('click', async () => {
+       if (state.busy) return;
        setBusy(true);
        const r = await store.buyHourlyUpgrade(state.key);
        setBusy(false);
        if (r.ok) {
          state.user = store.getUser(state.key);
-         renderHeader(); renderDeposit(); renderGames();
+         renderHeader(); renderDeposit(); renderWork(); renderGames();
          toast('⏱ Пассивный доход: ' + number(r.rate) + ' @/час');
        } else toast(r.error, true);
      });
@@ -1331,6 +1326,13 @@
     }
 
     function bindCards() {
+      const shopFilters = el('shop-filters');
+      if (shopFilters) shopFilters.addEventListener('click', event => {
+        const chip = event.target.closest('.filter-chip');
+        if (!chip) return;
+        state.shopRarity = chip.dataset.rarity || 'all';
+        renderCards();
+      });
       const btnUp = el('btn-upgrade-card');
       if (btnUp) btnUp.addEventListener('click', async () => {
         if (state.busy) return;
@@ -1538,5 +1540,4 @@
     updateOfflineState();
   });
   boot();
-  setInterval(updateOfflineState, 3000);
 })();

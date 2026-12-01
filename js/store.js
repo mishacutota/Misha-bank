@@ -135,8 +135,19 @@
   let online = false;
   let lastError = '';
 
-  function saveLocal() { /* no-op: app is online-only */ }
-  function loadLocal() { return null; }
+  // Локальный снимок не заменяет общую базу: он нужен только, чтобы краткий
+  // сбой сети не превращал уже загруженный профиль в «пустой».
+  function saveLocal() {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(db)); } catch (_) { /* private mode / quota */ }
+  }
+  function loadLocal() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      return raw ? normalizeDb(JSON.parse(raw)) : null;
+    } catch (_) {
+      return null;
+    }
+  }
 
   async function pull() {
     try {
@@ -166,7 +177,12 @@
     } catch (e) {
       online = false;
       lastError = String(e && e.message || e);
-      db = createEmptyDb();
+      // Не сбрасываем данные в памяти: иначе временная ошибка сети могла бы
+      // разлогинить игрока и уничтожить контекст текущего сеанса.
+      if (!Object.keys(db.users || {}).length) {
+        const cached = loadLocal();
+        if (cached) db = cached;
+      }
       return false;
     }
   }
@@ -292,6 +308,8 @@
       questsClaimed: Array.isArray(user.questsClaimed) ? user.questsClaimed.slice() : [],
        recentRecipients: Array.isArray(user.recentRecipients) ? user.recentRecipients.slice(0, 3) : [],
        workHourlyLevel: user.workHourlyLevel || 0,
+       workEarnHourStart: user.workEarnHourStart || 0,
+       workEarnedThisHour: user.workEarnedThisHour || 0,
        deposit: user.deposit || 0,
        depositLastAccrual: user.depositLastAccrual || 0,
        hourlyLevel: user.hourlyLevel || 0,
@@ -339,7 +357,8 @@
           return { ok: false, error: 'С этого устройства можно создать не более 2 аккаунтов.' };
         }
       }
-      const user = { nick: clean, pin: String(pin), createdAt: Date.now(), balance: STARTER_BALANCE, lastDailyAt: 0, dailyEnabled: true, avatar: '', recentRecipients: [], deviceId: dev, totalEarned: 0, totalSent: 0, totalTaps: 0, gamesPlayed: 0, gamesWon: 0, totalGambled: 0, biggestWin: 0, dailyCount: 0, workLevel: 1, workHourlyLevel: 0, lastWorkEarnAt: 0, workEarnHourStart: 0, workEarnedThisHour: 0, achievements: [], questsDay: 0, questsProgress: {}, questsClaimed: [], cards: {} };
+      const now = Date.now();
+      const user = { nick: clean, pin: String(pin), createdAt: now, balance: STARTER_BALANCE, lastDailyAt: 0, dailyEnabled: true, avatar: '', recentRecipients: [], deviceId: dev, totalEarned: 0, totalSent: 0, totalTaps: 0, gamesPlayed: 0, gamesWon: 0, totalGambled: 0, biggestWin: 0, dailyCount: 0, workLevel: 1, workHourlyLevel: 0, lastWorkEarnAt: 0, workEarnHourStart: 0, workEarnedThisHour: 0, achievements: [], questsDate: 0, questsProgress: { taps:0, earned:0, games:0, wins:0, upgrades:0, daily:0 }, questsClaimed: [], deposit: 0, depositLastAccrual: now, hourlyLevel: 0, hourlyRate: 0, hourlyLastAccrual: now, cards: {} };
       db.users[key] = user;
       if (dev) db.devices[dev].push(key);
       addHistory({ type: 'mint', userKey: key, peer: '', amount: STARTER_BALANCE, memo: 'Стартовый баланс' });
@@ -437,32 +456,30 @@
   function accrueUser(user) {
     if (!user) return;
     const now = Date.now();
-    // deposit interest: 0.03472% per hour
+    // deposit interest: 0.03472% per hour (preserve fractional time until >= 1 @ accrues)
     if (user.deposit > 0) {
       if (!user.depositLastAccrual) user.depositLastAccrual = now;
-      const hours = (now - user.depositLastAccrual) / 3600000;
-      if (hours > 0) {
-        const interest = Math.floor(user.deposit * 0.0003472 * hours);
-        if (interest > 0) {
-          user.deposit += interest;
-          user.totalEarned = (user.totalEarned || 0) + interest;
-        }
-        user.depositLastAccrual = now;
+      const elapsed = Math.max(0, now - user.depositLastAccrual);
+      const ratePerMs = (user.deposit * 0.0003472) / 3600000;
+      const interest = ratePerMs > 0 ? Math.floor(ratePerMs * elapsed) : 0;
+      if (interest > 0) {
+        user.deposit += interest;
+        user.totalEarned = (user.totalEarned || 0) + interest;
+        user.depositLastAccrual = Math.min(now, user.depositLastAccrual + Math.floor(interest / ratePerMs));
       }
     } else {
       user.depositLastAccrual = now;
     }
-    // passive hourly income
+    // passive hourly income (preserve fractional time until >= 1 @ accrues)
     if (user.hourlyRate > 0) {
       if (!user.hourlyLastAccrual) user.hourlyLastAccrual = now;
-      const hours = (now - user.hourlyLastAccrual) / 3600000;
-      if (hours > 0) {
-        const earned = Math.floor(user.hourlyRate * hours);
-        if (earned > 0) {
-          user.balance += earned;
-          user.totalEarned = (user.totalEarned || 0) + earned;
-        }
-        user.hourlyLastAccrual = now;
+      const elapsed = Math.max(0, now - user.hourlyLastAccrual);
+      const ratePerMs = user.hourlyRate / 3600000;
+      const earned = ratePerMs > 0 ? Math.floor(ratePerMs * elapsed) : 0;
+      if (earned > 0) {
+        user.balance += earned;
+        user.totalEarned = (user.totalEarned || 0) + earned;
+        user.hourlyLastAccrual = Math.min(now, user.hourlyLastAccrual + Math.floor(earned / ratePerMs));
       }
     } else {
       user.hourlyLastAccrual = now;
@@ -580,7 +597,7 @@
         createdAt: user.createdAt,
         balance: user.balance,
         sparks: user.balance,
-        cards: 0,
+        cards: Object.values(user.cards || {}).reduce((a, b) => a + (Number(b) || 0), 0),
         avatar: user.avatar || '',
         dailyEnabled: (typeof user.dailyEnabled === 'boolean') ? user.dailyEnabled : true
       })).sort((a, b) => a.nick.localeCompare(b.nick));
@@ -767,13 +784,13 @@
   }
 
   async function workEarn(userKey, amount, taps) {
-    const amt = Number(amount);
-    if (!Number.isInteger(amt) || amt <= 0 || amt > 20) return { ok: false, error: 'Неверная сумма.' };
-    const t = Number.isInteger(taps) && taps > 0 ? taps : 10;
+    const t = Number.isInteger(taps) && taps > 0 && taps <= 100 ? taps : 10;
     const key = normalizeNick(userKey);
     return withLatest(() => {
       const user = db.users[key];
       if (!user || key === 'admin') return { ok: false, error: 'Профиль не найден.' };
+      const expected = workRewardForLevel(user.workLevel || 1);
+      const amt = Number.isInteger(Number(amount)) && Number(amount) > 0 ? Math.min(Number(amount), expected) : expected;
       const now = Date.now();
       if (user.lastWorkEarnAt && now - user.lastWorkEarnAt < 800) {
         return { ok: false, error: 'Слишком быстро. Анти-автокликер.' };
@@ -859,7 +876,6 @@
     if (!db.shopStock || typeof db.shopStock !== 'object') db.shopStock = {};
   }
   async function getCardsCatalog() {
-    await pull();
     return (typeof window !== 'undefined' && Array.isArray(window.SKINS_CATALOG)) ? window.SKINS_CATALOG : [];
   }
   async function getUserCards(key) {

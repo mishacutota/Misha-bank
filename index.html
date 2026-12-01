@@ -3,18 +3,13 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#090b10" />
   <title>MISHA BANK — своя валюта @</title>
-  <meta name="description" content="Простой онлайн-банк: уникальный ник, баланс в @ (собаках), переводы другим игрокам и таблица лидеров. Работает на GitHub Pages." />
+  <meta name="description" content="Онлайн-банк со своей валютой @ (собаки): переводы, работа, депозит, мини-игры, карточки и рынок." />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='88'>@</text></svg>" />
   <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body>
-  <div class="orbs" aria-hidden="true">
-    <span class="orb orb-1"></span>
-    <span class="orb orb-2"></span>
-    <span class="orb orb-3"></span>
-  </div>
-
   <main class="app">
     <!-- ================= ВХОД ================= -->
     <section id="screen-auth" class="screen">
@@ -54,36 +49,38 @@
           <span class="brand-mark">@</span>
           <div class="brand-text">
             <h1>MISHA BANK</h1>
-            <p class="brand-sub">твой счёт</p>
+            <p class="brand-sub">личный счёт</p>
           </div>
         </div>
         <div class="topbar-right">
           <div class="balance-chip">
             <span class="balance-label">баланс</span>
-            <strong id="top-balance">0 @</strong>
+            <strong id="top-balance" class="balance-value">0 @</strong>
           </div>
-          <button id="btn-settings" class="btn ghost small" type="button" title="Настройки">⚙</button>
-          <button id="btn-logout" class="btn ghost" type="button">Выйти</button>
+          <button id="btn-settings" class="btn ghost small icon-btn" type="button" title="Настройки" aria-label="Настройки">⚙</button>
+          <button id="btn-logout" class="btn ghost small" type="button">Выйти</button>
         </div>
       </header>
 
-      <div class="user-line">
-        <div class="avatar" id="user-avatar">M</div>
-        <div class="user-meta">
-          <strong id="user-nick">nick</strong>
-          <span id="user-since" class="muted"></span>
-        </div>
-      </div>
-
-      <div id="daily-banner" class="daily-banner">
-        <div class="daily-left">
-          <span class="daily-emoji">🎁</span>
-          <div>
-            <strong id="daily-title">Ежедневный бонус</strong>
-            <span id="daily-sub" class="muted small">каждые 24 часа — новые @</span>
+      <div class="overview-strip">
+        <div class="user-line">
+          <div class="avatar" id="user-avatar">M</div>
+          <div class="user-meta">
+            <strong id="user-nick">nick</strong>
+            <span id="user-since" class="muted"></span>
           </div>
         </div>
-        <span id="daily-timer" class="daily-timer">готово</span>
+
+        <div id="daily-banner" class="daily-banner">
+          <div class="daily-left">
+            <span class="daily-emoji">🎁</span>
+            <div>
+              <strong id="daily-title">Ежедневный бонус</strong>
+              <span id="daily-sub" class="muted small">каждые 24 часа — новые @</span>
+            </div>
+          </div>
+          <span id="daily-timer" class="daily-timer">готово</span>
+        </div>
       </div>
 
       <nav class="tabs" role="tablist">
@@ -101,7 +98,7 @@
       <section class="panel" data-panel="wallet">
         <div class="wallet-summary">
           <div>
-            <span class="muted small">баланс</span>
+            <span class="muted small">доступный баланс</span>
             <div class="big-num"><span id="wallet-balance">0</span><span class="unit">@</span></div>
           </div>
           <div class="summary-right">
@@ -110,78 +107,91 @@
           </div>
         </div>
 
-        <div id="wallet-grid" class="card-grid"></div>
+        <div id="wallet-grid" class="mini-stats-grid"></div>
 
-        <h3 class="section-title">История</h3>
-        <ul id="history-list" class="history"></ul>
-        <div class="history-actions">
-          <button id="btn-clear-history" class="btn ghost small" type="button">Очистить историю</button>
+        <div class="section-head">
+          <h3 class="section-title">История операций</h3>
+          <button id="btn-clear-history" class="btn ghost small" type="button">Очистить</button>
         </div>
+        <ul id="history-list" class="history"></ul>
       </section>
 
       <!-- ---------- ПЕРЕВОД ---------- -->
       <section class="panel hidden" data-panel="send">
-        <label class="field nick-field">
-          <span>Ник получателя</span>
-          <input id="to-nick" type="text" maxlength="16" placeholder="кому переводим @?" autocomplete="off" />
-          <ul id="nick-suggestions" class="nick-suggestions hidden"></ul>
-        </label>
-        <div id="recent-recipients" class="recent-recipients"></div>
-        <p id="send-hint" class="hint"></p>
-        <p id="send-note" class="hint warn"></p>
+        <div class="panel-card">
+          <h3 class="section-title">Перевод игроку</h3>
+          <p class="muted small">Мгновенное зачисление без комиссии.</p>
 
-        <label class="field">
-          <span>Сумма (@)</span>
-          <input id="send-amount" type="number" min="1" step="1" inputmode="numeric" placeholder="сколько @ переводим?" />
-        </label>
+          <div class="form-stack">
+            <label class="field nick-field">
+              <span>Ник получателя</span>
+              <input id="to-nick" type="text" maxlength="16" placeholder="кому переводим @?" autocomplete="off" />
+              <ul id="nick-suggestions" class="nick-suggestions hidden"></ul>
+            </label>
+            <div id="recent-recipients" class="recent-recipients hidden"></div>
+            <p id="send-hint" class="hint"></p>
+            <p id="send-note" class="hint warn"></p>
 
-        <div class="send-total">
-          <div>
-            <span class="muted small">к переводу</span>
-            <div class="big-num small-num"><span id="send-total-value">0</span><span class="unit">@</span></div>
+            <label class="field">
+              <span>Сумма (@)</span>
+              <input id="send-amount" type="number" min="1" step="1" inputmode="numeric" placeholder="сколько @ переводим?" />
+            </label>
+
+            <div class="send-total">
+              <div>
+                <span class="muted small">к переводу</span>
+                <div class="big-num small-num"><span id="send-total-value">0</span><span class="unit">@</span></div>
+              </div>
+              <span id="send-total-count" class="muted small">укажи сумму</span>
+            </div>
+
+            <label class="field">
+              <span>Сообщение (необязательно, до 200 символов)</span>
+              <textarea id="send-message" maxlength="200" rows="2" placeholder="Привет! Это тебе за..."></textarea>
+              <small id="send-message-count" class="muted small">0 / 200</small>
+            </label>
+
+            <button id="btn-send" class="btn primary wide" type="button" disabled>Перевести @</button>
+            <p class="note">Средства сразу списываются и зачисляются получателю.</p>
           </div>
-          <span id="send-total-count" class="muted small">укажи сумму</span>
         </div>
-
-        <label class="field">
-          <span>Сообщение (необязательно, до 200 символов)</span>
-          <textarea id="send-message" maxlength="200" rows="2" placeholder="Привет! Это тебе за..."></textarea>
-          <small id="send-message-count" class="muted small">0 / 200</small>
-        </label>
-
-        <button id="btn-send" class="btn primary wide" type="button" disabled>Перевести @</button>
-        <p class="note">Средства сразу списываются и зачисляются получателю. Без комиссий.</p>
       </section>
 
       <!-- ---------- РАБОТА ---------- -->
       <section class="panel hidden" data-panel="work">
-        <div class="work-card">
-          <div class="work-head">
-            <span class="work-emoji">⛏️</span>
-            <div>
-              <h3 class="section-title">Работа</h3>
-              <p class="muted small">Тапай по кнопке. За каждые 10 тапов начисляется 1 @.</p>
+        <div class="work-layout">
+          <div class="work-card">
+            <div class="work-head">
+              <span class="work-emoji">⛏️</span>
+              <div>
+                <h3 class="section-title">Работа</h3>
+                <p class="muted small">Тапай по кнопке. За каждые 10 тапов начисляется <strong id="work-reward-hint">1</strong> @.</p>
+              </div>
             </div>
-          </div>
-          <div class="work-tapzone">
-            <button id="work-tap" class="work-tap-btn" type="button">
-              <span class="work-tap-emoji">👆</span>
-              <span class="work-tap-text">ТАП!</span>
-            </button>
-          </div>
-          <div class="work-stats">
-            <div class="work-stat">
-              <span class="muted small">тапов до награды</span>
-              <strong id="work-progress">10</strong>
+            <div class="work-tapzone">
+              <button id="work-tap" class="work-tap-btn" type="button">
+                <span class="work-tap-emoji">👆</span>
+                <span class="work-tap-text">ТАП!</span>
+              </button>
             </div>
-            <div class="work-stat">
-              <span class="muted small">заработано за сессию</span>
-              <strong id="work-earned">0 @</strong>
+            <div class="work-stats">
+              <div class="work-stat">
+                <span class="muted small">тапов до награды</span>
+                <strong id="work-progress">10</strong>
+              </div>
+              <div class="work-stat">
+                <span class="muted small">заработано за сессию</span>
+                <strong id="work-earned">0 @</strong>
+              </div>
+              <div class="work-stat">
+                <span class="muted small">лимит в час</span>
+                <strong id="work-remaining-limit">60 / 60 @</strong>
+              </div>
             </div>
+            <div class="work-bar"><div id="work-bar-fill" class="work-bar-fill"></div></div>
+            <p id="work-status" class="note">Тапай честно — анти-автокликер следит за скоростью.</p>
           </div>
-         <div class="work-bar"><div id="work-bar-fill" class="work-bar-fill"></div></div>
-         <p id="work-status" class="note">Тапай честно — анти-автокликер следит за скоростью.</p>
-         </div>
+
           <div class="work-upgrades">
             <div class="upgrade-row">
               <div>
@@ -199,108 +209,55 @@
               </div>
               <button id="btn-work-hourly-upgrade" class="btn primary small" type="button">Улучшить</button>
             </div>
-            <div class="upgrade-row">
-              <div>
-                <strong>Пассивный доход: <span id="work-hourly-income-level">0</span> ур.</strong>
-                <p class="muted small">Доход: <span id="work-hourly-income-rate">0</span> @/час</p>
-                <p class="muted small">Следующий уровень: <span id="work-hourly-income-cost">800</span> @</p>
-              </div>
-              <button id="btn-hourly-upgrade" class="btn primary small" type="button">Улучшить</button>
-            </div>
           </div>
-       </section>
+        </div>
+      </section>
 
-       <!-- ---------- ИГРЫ ---------- -->
-       <section class="panel hidden" data-panel="deposit">
-         <h3 class="section-title">Депозит и пассивный доход</h3>
-         <p class="muted small">Положи @ в банк — они копят проценты, но недоступны для трат. Снимай когда хочешь. Также можно купить пассивный доход в час.</p>
-
-         <div class="game-card">
-           <h4>🏦 Депозит</h4>
-            <p class="muted small">На депозите: <strong id="deposit-amount">0</strong> @ · процент <strong>0.03472%</strong> в час</p>
-            <p class="muted small">Накоплено процентов: <strong id="deposit-accrued">0</strong> @</p>
-           <div class="field">
-             <label for="deposit-input">Сумма</label>
-             <input id="deposit-input" type="number" min="1" step="1" placeholder="сколько положить" />
-           </div>
-           <div class="btn-row">
-             <button id="btn-deposit" class="btn primary small" type="button">Положить</button>
-              <button id="btn-withdraw" class="btn ghost small" type="button">Снять</button>
-              <button id="btn-accrue" class="btn ghost small" type="button">Начислить проценты</button>
-              <button id="btn-withdraw-accrued" class="btn ghost small" type="button">Забрать проценты</button>
-           </div>
-         </div>
-
-         <div class="game-card">
-           <h4>⏱ Пассивный доход</h4>
-           <p class="muted small">Уровень: <strong id="hourly-level">0</strong> · доход: <strong id="hourly-rate">0</strong> @/час</p>
-            <p class="muted small">Следующий уровень стоит <strong id="hourly-cost">800</strong> @</p>
-            <p class="muted small">Улучшение доступно во вкладке «Работа».</p>
-            <button id="btn-claim-hourly" class="btn ghost small" type="button">Забрать накопленное</button>
-           <p class="muted small">Накоплено: <strong id="hourly-accrued">0</strong> @</p>
-         </div>
-       </section>
-
-<section class="panel hidden" data-panel="cards">
-         <h3 class="section-title">Карточки и апгрейды</h3>
-         <p class="muted small">Собирай карточки, улучшай их с шансом, покупай в магазине (лимиты на день) и торгуй на рынке.</p>
-         <div class="note">
-           <p>Баланс: <strong id="cards-balance">0</strong> @ · карточек: <strong id="cards-count">0</strong></p>
-         </div>
-
-         <h4 class="section-title small">Инвентарь</h4>
-         <div id="cards-inventory" class="cards-grid"></div>
-
-         <h4 class="section-title small">Апгрейд</h4>
-         <div class="upgrade-box">
-           <label class="field">
-             <span>Исходная карточка</span>
-             <select id="upgrade-from" class="input"></select>
-           </label>
-           <label class="field">
-             <span>Цель (дороже)</span>
-             <select id="upgrade-to" class="input"></select>
-           </label>
-           <label class="field">
-             <span>Сколько карточек вложить</span>
-             <select id="upgrade-count" class="input"></select>
-           </label>
-           <div class="upgrade-chance-row">
-             <span class="muted small">Шанс успеха</span>
-             <strong id="upgrade-chance">—</strong>
-           </div>
-           <div class="upgrade-bar"><div id="upgrade-bar-fill" class="upgrade-bar-fill"></div></div>
-           <p class="muted small" id="upgrade-hint">Больше карточек — выше шанс. При провале сгорают все вложенные.</p>
-           <button id="btn-upgrade-card" class="btn primary" type="button">Запустить апгрейд</button>
-           <p id="upgrade-result" class="note"></p>
-         </div>
-
-         <h4 class="section-title small">Магазин (лимиты на день)</h4>
-         <p id="shop-stock-note" class="muted small"></p>
-         <div id="shop-list" class="cards-grid"></div>
-
-         <h4 class="section-title small">Рынок</h4>
-         <div class="market-sell">
-           <label class="field">
-             <span>Карточка</span>
-             <select id="market-sell-card" class="input"></select>
-           </label>
-           <label class="field">
-             <span>Цена, @</span>
-             <input id="market-sell-price" class="input" type="number" min="1" step="1" placeholder="цена">
-           </label>
-           <p id="market-sell-hint" class="muted small market-sell-hint">Номинал: —</p>
-           <button id="btn-market-list" class="btn primary" type="button">Выставить на рынок</button>
-         </div>
-         <div id="market-listings" class="market-list"></div>
-       </section>
-
-       <section class="panel hidden" data-panel="games">
-        <h3 class="section-title">Игры и достижения</h3>
-        <p class="muted small">Зарабатывай @ в одиночку: играй, выполняй квесты, получай достижения.</p>
+      <!-- ---------- ДЕПОЗИТ ---------- -->
+      <section class="panel hidden" data-panel="deposit">
+        <div class="section-intro">
+          <h3 class="section-title">Депозит и пассивный доход</h3>
+          <p class="muted small">Положи @ в банк — они копят проценты. Снимай в любой момент.</p>
+        </div>
 
         <div class="games-grid">
-          <!-- Работа улучшения -->
+          <div class="game-card">
+            <h4>🏦 Депозит</h4>
+            <p class="muted small">На депозите: <strong id="deposit-amount">0</strong> @ · ставка <strong>0.03472%</strong> в час</p>
+            <p class="muted small">Накоплено процентов: <strong id="deposit-accrued">0</strong> @</p>
+            <label class="field small-field">
+              <span>Сумма</span>
+              <input id="deposit-input" type="number" min="1" step="1" inputmode="numeric" placeholder="сколько положить или снять" />
+            </label>
+            <div class="btn-row">
+              <button id="btn-deposit" class="btn primary small" type="button">Положить</button>
+              <button id="btn-withdraw" class="btn ghost small" type="button">Снять</button>
+              <button id="btn-accrue" class="btn ghost small" type="button">Начислить</button>
+              <button id="btn-withdraw-accrued" class="btn ghost small" type="button">Забрать %</button>
+            </div>
+          </div>
+
+          <div class="game-card">
+            <h4>⏱ Пассивный доход</h4>
+            <p class="muted small">Уровень: <strong id="hourly-level">0</strong> · доход: <strong id="hourly-rate">0</strong> @/час</p>
+            <p class="muted small">Следующий уровень: <strong id="hourly-cost">800</strong> @</p>
+            <p class="muted small">Накоплено: <strong id="hourly-accrued">0</strong> @</p>
+            <div class="btn-row">
+              <button id="btn-claim-hourly" class="btn ghost small" type="button">Забрать накопленное</button>
+              <button id="btn-deposit-hourly-upgrade" class="btn primary small" type="button">Улучшить доход</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ---------- ИГРЫ ---------- -->
+      <section class="panel hidden" data-panel="games">
+        <div class="section-intro">
+          <h3 class="section-title">Игры и достижения</h3>
+          <p class="muted small">Испытай удачу, выполняй ежедневные квесты и открывай достижения.</p>
+        </div>
+
+        <div class="games-grid">
           <div class="game-card">
             <h4>🛠 Улучшения работы</h4>
             <p class="muted small">Уровень: <strong id="work-level">1</strong> · награда за 10 тапов: <strong id="work-reward">1</strong> @</p>
@@ -308,13 +265,12 @@
             <button id="btn-upgrade" class="btn primary small" type="button">Улучшить</button>
           </div>
 
-          <!-- Монетка -->
           <div class="game-card">
             <h4>🪙 Подброс монеты</h4>
             <p class="muted small">Ставка ×1.9 при победе.</p>
             <label class="field small-field">
               <span>Ставка @</span>
-              <input id="coin-amount" type="number" min="1" step="1" value="10" />
+              <input id="coin-amount" type="number" min="1" step="1" inputmode="numeric" value="10" />
             </label>
             <div class="game-actions">
               <button id="btn-coin-heads" class="btn ghost small" type="button">Орёл</button>
@@ -323,13 +279,12 @@
             <p id="coin-result" class="note"></p>
           </div>
 
-          <!-- Кубик -->
           <div class="game-card">
             <h4>🎲 Кубик</h4>
             <p class="muted small">Угадай число 1–6 · выигрыш ×5.</p>
             <label class="field small-field">
               <span>Ставка @</span>
-              <input id="dice-amount" type="number" min="1" step="1" value="10" />
+              <input id="dice-amount" type="number" min="1" step="1" inputmode="numeric" value="10" />
             </label>
             <div class="dice-guess">
               <button class="dice-btn" data-guess="1" type="button">1</button>
@@ -343,19 +298,16 @@
           </div>
         </div>
 
-        <!-- Квесты -->
         <div class="quests-block">
           <h4>📜 Ежедневные квесты</h4>
           <ul id="quests-list" class="quests-list"></ul>
         </div>
 
-        <!-- Достижения -->
         <div class="achievements-block">
           <h4>🏆 Достижения</h4>
           <div id="achievements-list" class="achievements-list"></div>
         </div>
 
-        <!-- Статистика -->
         <div class="stats-block">
           <h4>📊 Статистика</h4>
           <div class="stats-grid">
@@ -369,10 +321,82 @@
         </div>
       </section>
 
-       <!-- ---------- ТОП ---------- -->
+      <!-- ---------- КАРТЫ ---------- -->
+      <section class="panel hidden" data-panel="cards">
+        <div class="section-intro">
+          <h3 class="section-title">Карточки и апгрейды</h3>
+          <p class="muted small">Собирай коллекции, апгрейди карточки с шансом и торгуй на рынке.</p>
+        </div>
+
+        <div class="cards-summary-bar">
+          <span>Баланс: <strong id="cards-balance">0</strong> @</span>
+          <span>Карточек: <strong id="cards-count">0</strong> шт.</span>
+        </div>
+
+        <h4 class="section-title small">Инвентарь</h4>
+        <div id="cards-inventory" class="cards-grid"></div>
+
+        <h4 class="section-title small">Апгрейд</h4>
+        <div class="upgrade-box">
+          <div class="upgrade-grid">
+            <label class="field">
+              <span>Исходная карточка</span>
+              <select id="upgrade-from" class="input"></select>
+            </label>
+            <label class="field">
+              <span>Цель (дороже)</span>
+              <select id="upgrade-to" class="input"></select>
+            </label>
+            <label class="field">
+              <span>Количество</span>
+              <select id="upgrade-count" class="input"></select>
+            </label>
+          </div>
+          <div class="upgrade-chance-row">
+            <span class="muted small">Шанс успеха</span>
+            <strong id="upgrade-chance">—</strong>
+          </div>
+          <div class="upgrade-bar"><div id="upgrade-bar-fill" class="upgrade-bar-fill"></div></div>
+          <p class="muted small" id="upgrade-hint">Больше карточек — выше шанс. При провале сгорают все вложенные.</p>
+          <button id="btn-upgrade-card" class="btn primary" type="button">Запустить апгрейд</button>
+          <p id="upgrade-result" class="note"></p>
+        </div>
+
+        <h4 class="section-title small">Магазин (лимиты на день)</h4>
+        <p id="shop-stock-note" class="muted small"></p>
+        <div id="shop-filters" class="filter-bar">
+          <button type="button" class="filter-chip active" data-rarity="all">Все</button>
+          <button type="button" class="filter-chip" data-rarity="common">⚪ Обычные</button>
+          <button type="button" class="filter-chip" data-rarity="uncommon">🟢 Необычные</button>
+          <button type="button" class="filter-chip" data-rarity="rare">🔵 Редкие</button>
+          <button type="button" class="filter-chip" data-rarity="epic">🟣 Эпические</button>
+          <button type="button" class="filter-chip" data-rarity="legendary">🟠 Легендарные</button>
+          <button type="button" class="filter-chip" data-rarity="mythic">🔴 Мифические</button>
+        </div>
+        <div id="shop-list" class="cards-grid"></div>
+
+        <h4 class="section-title small">Рынок игроков</h4>
+        <div class="market-sell">
+          <label class="field">
+            <span>Карточка</span>
+            <select id="market-sell-card" class="input"></select>
+          </label>
+          <label class="field">
+            <span>Цена, @</span>
+            <input id="market-sell-price" class="input" type="number" min="1" step="1" inputmode="numeric" placeholder="цена" />
+          </label>
+          <p id="market-sell-hint" class="muted small market-sell-hint">Номинал: —</p>
+          <button id="btn-market-list" class="btn primary" type="button">Выставить на рынок</button>
+        </div>
+        <div id="market-listings" class="market-list"></div>
+      </section>
+
+      <!-- ---------- ТОП ---------- -->
       <section class="panel hidden" data-panel="bank">
-        <h3 class="section-title">Топ по богатству</h3>
-        <p class="muted small">Список игроков, отсортированный по количеству @ на счёте.</p>
+        <div class="section-intro">
+          <h3 class="section-title">Топ по богатству</h3>
+          <p class="muted small">Рейтинг игроков по количеству @ на счёте.</p>
+        </div>
         <ul id="leaderboard" class="leaderboard"></ul>
       </section>
 
@@ -394,20 +418,20 @@
           <div id="admin-profile" class="admin-profile"></div>
 
           <h3 class="section-title">Баланс игрока</h3>
-           <div id="admin-card-rows" class="admin-card-rows"></div>
-           <p class="note">Изменения применяются сразу.</p>
+          <div id="admin-card-rows" class="admin-card-rows"></div>
+          <p class="note">Изменения применяются сразу.</p>
 
-           <h3 class="section-title">Пароль игрока</h3>
-           <div class="admin-card-row">
-             <div class="send-info">
-               <strong>Сменить ПИН-код</strong>
-               <small>Новый код из 4–6 цифр</small>
-             </div>
-             <div class="admin-actions">
-               <input id="admin-pin-input" class="admin-amount" type="number" min="1000" max="999999" step="1" inputmode="numeric" placeholder="новый ПИН" />
-               <button type="button" class="btn primary small" data-act="set-pin">Сменить</button>
-             </div>
-           </div>
+          <h3 class="section-title">Пароль игрока</h3>
+          <div class="admin-card-row">
+            <div class="send-info">
+              <strong>Сменить ПИН-код</strong>
+              <small>Новый код из 4–6 цифр</small>
+            </div>
+            <div class="admin-actions">
+              <input id="admin-pin-input" class="admin-amount" type="number" min="1000" max="999999" step="1" inputmode="numeric" placeholder="новый ПИН" />
+              <button type="button" class="btn primary small" data-act="set-pin">Сменить</button>
+            </div>
+          </div>
         </div>
       </section>
     </section>
@@ -434,15 +458,17 @@
 
       <div class="settings-section">
         <h4 class="settings-title">Пароль</h4>
-        <label class="field">
-          <span>Старый ПИН-код</span>
-          <input id="settings-old-pin" type="password" inputmode="numeric" maxlength="6" placeholder="••••" />
-        </label>
-        <label class="field">
-          <span>Новый ПИН-код (4–6 цифр)</span>
-          <input id="settings-new-pin" type="password" inputmode="numeric" maxlength="6" placeholder="••••" />
-        </label>
-        <button id="btn-change-pin" class="btn primary small" type="button">Сменить ПИН-код</button>
+        <div class="form-stack">
+          <label class="field">
+            <span>Старый ПИН-код</span>
+            <input id="settings-old-pin" type="password" inputmode="numeric" maxlength="6" placeholder="••••" />
+          </label>
+          <label class="field">
+            <span>Новый ПИН-код (4–6 цифр)</span>
+            <input id="settings-new-pin" type="password" inputmode="numeric" maxlength="6" placeholder="••••" />
+          </label>
+          <button id="btn-change-pin" class="btn primary small" type="button">Сменить ПИН-код</button>
+        </div>
       </div>
 
       <div class="settings-section">
@@ -451,11 +477,9 @@
           <input id="settings-daily-toggle" type="checkbox" />
           <span>Получать ежедневный бонус автоматически</span>
         </label>
-        <button id="btn-save-daily" class="btn primary small" type="button">Сохранить</button>
-      </div>
-
-      <div class="settings-section">
-        <button id="btn-refresh-data" class="btn ghost small" type="button">↻ Обновить данные</button>
+        <div class="settings-actions">
+          <button id="btn-save-daily" class="btn primary small" type="button">Сохранить</button>
+        </div>
       </div>
     </div>
   </div>
@@ -470,8 +494,8 @@
     </div>
   </div>
 
-   <script src="js/skins.js"></script>
-   <script src="js/store.js"></script>
+  <script src="js/skins.js"></script>
+  <script src="js/store.js"></script>
   <script src="js/work.js"></script>
   <script src="js/app.js"></script>
 </body>
