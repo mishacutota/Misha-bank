@@ -1,0 +1,12 @@
+const fs = require('fs');
+global.window = {};
+const store = {};
+global.localStorage = { getItem: k => store[k]||null, setItem: (k,v)=>{store[k]=v;}, removeItem: k=>{delete store[k];} };
+global.fetch = fetch;
+eval(fs.readFileSync('/workspace/js/skins.js','utf8'));
+eval(fs.readFileSync('/workspace/js/store.js','utf8'));
+const S = global.window.BankStore;
+console.log('67->12000 n=1', S.upgradeChance(67,12000,1));
+console.log('67->12000 n=2', S.upgradeChance(67,12000,2));
+console.log('10->100 n=1', S.upgradeChance(10,100,1));
+console.log('1->10 n=10', S.upgradeChance(1,10,10));

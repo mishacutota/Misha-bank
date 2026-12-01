@@ -112,9 +112,9 @@
     renderAll();
     switchTab('wallet');
     clearInterval(dailyTimer);
-    dailyTimer = setInterval(() => { renderDaily(); tryAutoDaily(); (async () => { if (state.key) { await store.accruePassive(state.key); state.user = store.getUser(state.key); renderHeader(); renderDeposit(); } })(); }, 60000);
+    dailyTimer = setInterval(() => { renderDaily(); tryAutoDaily(); (async () => { if (state.key && document.visibilityState === 'visible') { await store.accruePassive(state.key); state.user = store.getUser(state.key); renderHeader(); renderDeposit(); } })(); }, 60000);
     clearInterval(syncTimer);
-    syncTimer = setInterval(() => { if (document.visibilityState === 'visible') syncFromServer(false); }, 30000);
+    syncTimer = setInterval(() => { if (document.visibilityState === 'visible') syncFromServer(false); }, 60000);
     document.removeEventListener('visibilitychange', handleVisibility);
     document.addEventListener('visibilitychange', handleVisibility);
   }
@@ -327,20 +327,49 @@
     if (lvlEl) lvlEl.textContent = lvl;
     const rewardEl = el('work-reward-label');
     if (rewardEl) rewardEl.textContent = store.workRewardForLevel ? store.workRewardForLevel(lvl) : 1;
+    const costEl = el('work-upgrade-cost');
+    if (costEl) {
+      const nextCost = store.workUpgradeCost ? store.workUpgradeCost(lvl + 1) : 0;
+      costEl.textContent = (lvl >= 1000) ? 'макс' : number(nextCost);
+    }
+    const btnUp = el('btn-work-upgrade');
+    if (btnUp) {
+      const nextCost = store.workUpgradeCost ? store.workUpgradeCost(lvl + 1) : 0;
+      btnUp.disabled = state.busy || lvl >= 1000 || (state.user.balance || 0) < nextCost;
+      btnUp.textContent = lvl >= 1000 ? 'Макс' : 'Улучшить';
+    }
     const hl = state.user.workHourlyLevel || 0;
     const hlEl = el('work-hourly-level-label');
     if (hlEl) hlEl.textContent = hl;
     const hlLimitEl = el('work-hourly-limit-label');
     if (hlLimitEl) hlLimitEl.textContent = store.workHourlyLimitForLevel ? store.workHourlyLimitForLevel(hl) : 60;
-    const btnUp = el('btn-work-upgrade');
-    if (btnUp) {
-      btnUp.disabled = lvl >= 5;
-      btnUp.textContent = lvl >= 5 ? 'Макс' : 'Улучшить';
+    const hlCostEl = el('work-hourly-upgrade-cost');
+    if (hlCostEl) {
+      const nextCost = store.workHourlyLimitUpgradeCost ? store.workHourlyLimitUpgradeCost(hl + 1) : 0;
+      hlCostEl.textContent = (hl >= 1000) ? 'макс' : number(nextCost);
     }
     const btnHl = el('btn-work-hourly-upgrade');
     if (btnHl) {
-      btnHl.disabled = hl >= 5;
-      btnHl.textContent = hl >= 5 ? 'Макс' : 'Улучшить';
+      const nextCost = store.workHourlyLimitUpgradeCost ? store.workHourlyLimitUpgradeCost(hl + 1) : 0;
+      btnHl.disabled = state.busy || hl >= 1000 || (state.user.balance || 0) < nextCost;
+      btnHl.textContent = hl >= 1000 ? 'Макс' : 'Улучшить';
+    }
+    // passive income in work tab
+    const incLvl = state.user.hourlyLevel || 0;
+    const incLvlEl = el('work-hourly-income-level');
+    if (incLvlEl) incLvlEl.textContent = incLvl;
+    const incRateEl = el('work-hourly-income-rate');
+    if (incRateEl) incRateEl.textContent = number(state.user.hourlyRate || 0);
+    const incCostEl = el('work-hourly-income-cost');
+    if (incCostEl) {
+      const nextCost = store.hourlyUpgradeCost ? store.hourlyUpgradeCost(incLvl + 1) : 0;
+      incCostEl.textContent = (incLvl >= 1000) ? 'макс' : number(nextCost);
+    }
+    const btnInc = el('btn-hourly-upgrade');
+    if (btnInc) {
+      const nextCost = store.hourlyUpgradeCost ? store.hourlyUpgradeCost(incLvl + 1) : 0;
+      btnInc.disabled = state.busy || incLvl >= 1000 || (state.user.balance || 0) < nextCost;
+      btnInc.textContent = incLvl >= 1000 ? 'Макс' : 'Улучшить';
     }
   }
 
@@ -435,12 +464,12 @@
     if (lvlEl) lvlEl.textContent = u.hourlyLevel || 0;
     const rateEl = el('hourly-rate');
     if (rateEl) rateEl.textContent = number(u.hourlyRate || 0);
-    const costs = store.HOURLY_UPGRADE_COSTS || [0,800,2500,7000,18000,45000];
     const lvl = u.hourlyLevel || 0;
+    const nextCost = store.hourlyUpgradeCost ? store.hourlyUpgradeCost(lvl + 1) : 0;
     const costEl = el('hourly-cost');
-    if (costEl) costEl.textContent = (lvl >= 5) ? 'макс' : number(costs[lvl + 1] || 0);
+    if (costEl) costEl.textContent = (lvl >= 1000) ? 'макс' : number(nextCost);
     const btnUp = el('btn-hourly-upgrade');
-    if (btnUp) btnUp.disabled = state.busy || lvl >= 5 || (u.balance || 0) < (lvl < 5 ? (costs[lvl+1]||0) : 0);
+    if (btnUp) btnUp.disabled = state.busy || lvl >= 1000 || (u.balance || 0) < nextCost;
     // accrued estimate
     const now = Date.now();
     const last = u.hourlyLastAccrual || now;
@@ -758,8 +787,7 @@
     const message = (el('send-message') ? el('send-message').value : '').trim().slice(0, 200);
     if (!Number.isInteger(amount) || amount <= 0) { toast('Укажи сумму перевода', true); return; }
     if (raw.toLowerCase() === 'admin') { toast('Нельзя переводить администратору', true); return; }
-    await store.pull();
-    state.user = store.getUser(state.key);
+    state.user = store.getUser(state.key) || state.user;
     const recipient = store.findUser(raw);
     if (!recipient || recipient.key === state.key || recipient.key === 'admin') { toast('Проверь ник получателя', true); updateSendTotals(); return; }
     if (amount > store.total(state.user)) { toast('Недостаточно @', true); return; }
@@ -773,7 +801,7 @@
     el('send-amount').value = '';
     el('to-nick').value = '';
     if (el('send-message')) el('send-message').value = '';
-    renderAll();
+    renderHeader(); renderSend(); updateSendTotals();
     toast(`@ отправлены игроку ${recipient.nick}!`);
   }
 
@@ -1131,15 +1159,24 @@
        if (r.ok) { state.user = store.getUser(state.key); toast('🛠 Уровень работы: ' + r.level); renderWork(); renderHeader(); }
        else toast(r.error, true);
      });
-     const btnWh = el('btn-work-hourly-upgrade');
-     if (btnWh) btnWh.addEventListener('click', async () => {
-       if (state.busy) return;
-       setBusy(true);
-       const r = await store.buyWorkHourlyLimitUpgrade(state.key);
-       setBusy(false);
-       if (r.ok) { state.user = store.getUser(state.key); toast('⏱ Лимит в час: ' + r.limit); renderWork(); renderHeader(); }
-       else toast(r.error, true);
-     });
+      const btnWh = el('btn-work-hourly-upgrade');
+      if (btnWh) btnWh.addEventListener('click', async () => {
+        if (state.busy) return;
+        setBusy(true);
+        const r = await store.buyWorkHourlyLimitUpgrade(state.key);
+        setBusy(false);
+        if (r.ok) { state.user = store.getUser(state.key); toast('⏱ Лимит в час: ' + r.limit); renderWork(); renderHeader(); }
+        else toast(r.error, true);
+      });
+      const btnHr = el('btn-hourly-upgrade');
+      if (btnHr) btnHr.addEventListener('click', async () => {
+        if (state.busy) return;
+        setBusy(true);
+        const r = await store.buyHourlyUpgrade(state.key);
+        setBusy(false);
+        if (r.ok) { state.user = store.getUser(state.key); toast('⏱ Пассивный доход: ' + number(r.rate) + ' @/час'); renderWork(); renderDeposit(); renderHeader(); }
+        else toast(r.error, true);
+      });
    }
 
   function bindGames() {
@@ -1211,9 +1248,9 @@
         const r = await store.depositMoney(state.key, amt);
         setBusy(false);
         if (r.ok) {
-          state.user = store.getUser(state.key);
-          renderHeader(); renderDeposit(); renderAll();
-          toast('🏦 Положено ' + number(r.amount) + ' @ на депозит');
+           state.user = store.getUser(state.key);
+           renderHeader(); renderDeposit();
+           toast('🏦 Положено ' + number(r.amount) + ' @ на депозит');
           if (depInput) depInput.value = '';
         } else toast(r.error, true);
       });
@@ -1226,23 +1263,49 @@
         const r = await store.withdrawDeposit(state.key, amt);
         setBusy(false);
         if (r.ok) {
-          state.user = store.getUser(state.key);
-          renderHeader(); renderDeposit(); renderAll();
-          toast('💸 Снято ' + number(r.amount) + ' @ с депозита');
+           state.user = store.getUser(state.key);
+           renderHeader(); renderDeposit();
+           toast('💸 Снято ' + number(r.amount) + ' @ с депозита');
           if (depInput) depInput.value = '';
         } else toast(r.error, true);
       });
-     const btnAcc = el('btn-accrue');
-     if (btnAcc) btnAcc.addEventListener('click', async () => {
-       setBusy(true);
-       const r = await store.accruePassive(state.key);
-       setBusy(false);
-       if (r.ok) {
-         state.user = store.getUser(state.key);
-         renderHeader(); renderDeposit();
-         toast('📈 Проценты начислены');
-       } else toast(r.error || 'Ошибка', true);
-     });
+      const btnAcc = el('btn-accrue');
+      if (btnAcc) btnAcc.addEventListener('click', async () => {
+        setBusy(true);
+        const r = await store.accruePassive(state.key);
+        setBusy(false);
+        if (r.ok) {
+          state.user = store.getUser(state.key);
+          renderHeader(); renderDeposit();
+          toast('📈 Проценты начислены');
+        } else toast(r.error || 'Ошибка', true);
+      });
+      const btnWdAcc = el('btn-withdraw-accrued');
+      if (btnWdAcc) btnWdAcc.addEventListener('click', async () => {
+        if (state.busy) return;
+        const beforeUser = store.getUser(state.key);
+        const before = beforeUser ? (beforeUser.deposit || 0) : 0;
+        setBusy(true);
+        const r1 = await store.accruePassive(state.key);
+        setBusy(false);
+        if (!r1.ok) { toast(r1.error || 'Ошибка', true); return; }
+        const u = store.getUser(state.key);
+        const gained = (u ? u.deposit : 0) - before;
+        if (gained <= 0) {
+          state.user = u;
+          renderHeader(); renderDeposit();
+          toast('Накопленных процентов пока нет', true);
+          return;
+        }
+        setBusy(true);
+        const r2 = await store.withdrawDeposit(state.key, gained);
+        setBusy(false);
+        if (r2.ok) {
+          state.user = store.getUser(state.key);
+          renderHeader(); renderDeposit();
+          toast('💸 Забрано ' + number(r2.amount) + ' @ процентов');
+        } else toast(r2.error, true);
+      });
      const btnHr = el('btn-hourly-upgrade');
      if (btnHr) btnHr.addEventListener('click', async () => {
        setBusy(true);

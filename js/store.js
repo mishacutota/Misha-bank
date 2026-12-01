@@ -45,8 +45,8 @@
       lastWorkEarnAt: Number.isFinite(user && user.lastWorkEarnAt) ? user.lastWorkEarnAt : 0,
       workEarnHourStart: Number.isFinite(user && user.workEarnHourStart) ? user.workEarnHourStart : 0,
        workEarnedThisHour: Number.isFinite(user && user.workEarnedThisHour) ? user.workEarnedThisHour : 0,
-       workHourlyLevel: (Number.isFinite(user && user.workHourlyLevel) && user.workHourlyLevel >= 0 && user.workHourlyLevel <= 5) ? Math.floor(user.workHourlyLevel) : 0,
-       workLevel: (Number.isFinite(user && user.workLevel) && user.workLevel >= 1 && user.workLevel <= 5) ? Math.floor(user.workLevel) : 1,
+        workHourlyLevel: (Number.isFinite(user && user.workHourlyLevel) && user.workHourlyLevel >= 0) ? Math.min(1000, Math.floor(user.workHourlyLevel)) : 0,
+        workLevel: (Number.isFinite(user && user.workLevel) && user.workLevel >= 1) ? Math.min(1000, Math.floor(user.workLevel)) : 1,
       totalEarned: Number.isFinite(user && user.totalEarned) && user.totalEarned >= 0 ? Math.floor(user.totalEarned) : 0,
       totalTaps: Number.isFinite(user && user.totalTaps) && user.totalTaps >= 0 ? Math.floor(user.totalTaps) : 0,
       gamesPlayed: Number.isFinite(user && user.gamesPlayed) && user.gamesPlayed >= 0 ? Math.floor(user.gamesPlayed) : 0,
@@ -68,7 +68,7 @@
        recentRecipients: Array.isArray(user && user.recentRecipients) ? user.recentRecipients.filter(v => typeof v === 'string').slice(0, 3) : [],
        deposit: Number.isFinite(user && user.deposit) && user.deposit >= 0 ? Math.floor(user.deposit) : 0,
        depositLastAccrual: Number.isFinite(user && user.depositLastAccrual) ? user.depositLastAccrual : 0,
-       hourlyLevel: (Number.isFinite(user && user.hourlyLevel) && user.hourlyLevel >= 0 && user.hourlyLevel <= 5) ? Math.floor(user.hourlyLevel) : 0,
+        hourlyLevel: (Number.isFinite(user && user.hourlyLevel) && user.hourlyLevel >= 0) ? Math.min(1000, Math.floor(user.hourlyLevel)) : 0,
        hourlyRate: Number.isFinite(user && user.hourlyRate) && user.hourlyRate >= 0 ? Math.floor(user.hourlyRate) : 0,
        hourlyLastAccrual: Number.isFinite(user && user.hourlyLastAccrual) ? user.hourlyLastAccrual : 0,
        cards: (user && user.cards && typeof user.cards === 'object') ? normalizeCards(user.cards) : {}
@@ -143,18 +143,26 @@
       const res = await fetch(READ_URL + '?t=' + Date.now(), { cache: 'no-store' });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const text = await res.text();
-      if (!text || !text.trim()) {
-        db = createEmptyDb();
-        online = true;
-        lastError = '';
-        return true;
-      }
-      let json;
-      try { json = JSON.parse(text); } catch (_) { throw new Error('Общая база вернула не JSON'); }
-      db = normalizeDb(json);
-      online = true;
-      lastError = '';
-      return true;
+       if (!text || !text.trim()) {
+         if ((db.rev || 0) > 0) { online = true; lastError = ''; return true; }
+         db = createEmptyDb();
+         online = true;
+         lastError = '';
+         return true;
+       }
+       let json;
+       try { json = JSON.parse(text); } catch (_) { throw new Error('Общая база вернула не JSON'); }
+       const remote = normalizeDb(json);
+       // Не затираем локальные изменения устаревшими данными (защита от кэша/гонок)
+       if ((remote.rev || 0) < (db.rev || 0)) {
+         online = true;
+         lastError = '';
+         return true;
+       }
+       db = remote;
+       online = true;
+       lastError = '';
+       return true;
     } catch (e) {
       online = false;
       lastError = String(e && e.message || e);
@@ -191,15 +199,19 @@
   }
 
   async function verifyWrite(expectedRev, tries) {
-    tries = tries || 4;
+    tries = tries || 2;
     for (let i = 0; i < tries; i++) {
-      await new Promise(resolve => setTimeout(resolve, 700 + i * 500));
+      await new Promise(resolve => setTimeout(resolve, 400 + i * 400));
       try {
         const res = await fetch(READ_URL + '?t=' + Date.now(), { cache: 'no-store' });
         if (!res.ok) continue;
         const text = await res.text();
-        if (!text || !text.trim()) continue;
+        if (!text || !text.trim()) {
+          if ((db.rev || 0) >= expectedRev) return true;
+          continue;
+        }
         const remote = normalizeDb(JSON.parse(text));
+        if ((remote.rev || 0) < (db.rev || 0)) continue; // stale, ignore
         if (remote.rev >= expectedRev) {
           db = remote;
           online = true;
@@ -221,20 +233,21 @@
     writeQueue = new Promise(r => { resolveQueue = r; });
     await prev;
     try {
-      attempts = attempts || 2;
-      for (let i = 0; i < attempts; i++) {
-        await pull();
-        let result;
-        try { result = mutator(); } catch (e) { result = { ok: false, error: String(e && e.message || e) }; }
-        if (!result || result.ok === false) {
-          if (result && result.error) return result;
-          return { ok: false, error: 'Не удалось выполнить действие.' };
-        }
-        db.rev = (db.rev || 0) + 1;
-        const pushed = await push();
-        if (pushed) return result;
-        // push не прошёл — пробуем ещё раз со свежими данными
-      }
+       attempts = attempts || 2;
+       for (let i = 0; i < attempts; i++) {
+         await pull();
+         let result;
+         try { result = mutator(); } catch (e) { result = { ok: false, error: String(e && e.message || e) }; }
+         if (!result || result.ok === false) {
+           if (result && result.error) return result;
+           return { ok: false, error: 'Не удалось выполнить действие.' };
+         }
+         if (result.skipPush) return result;
+         db.rev = (db.rev || 0) + 1;
+         const pushed = await push();
+         if (pushed) return result;
+         // push не прошёл — повторяем со свежими данными
+       }
       return { ok: false, error: 'Общая база не ответила. Проверь интернет и попробуй снова.' };
     } finally {
       resolveQueue();
@@ -461,8 +474,13 @@
     return withLatest(() => {
       const user = db.users[k];
       if (!user) return { ok: false };
+      const beforeBal = user.balance;
+      const beforeDep = user.deposit;
       accrueUser(user);
-      return { ok: true, balance: user.balance, deposit: user.deposit, earned: 0 };
+      const changed = user.balance !== beforeBal || user.deposit !== beforeDep;
+      const res = { ok: true, balance: user.balance, deposit: user.deposit, earned: 0 };
+      if (!changed) res.skipPush = true;
+      return res;
     });
   }
 
@@ -501,26 +519,37 @@
 
   const HOURLY_UPGRADE_COSTS = [0, 800, 2500, 7000, 18000, 45000];
   const HOURLY_UPGRADE_RATES = [0, 5, 15, 40, 100, 260];
-
+  function hourlyUpgradeCost(nextLevel) {
+    nextLevel = Math.max(1, Math.floor(Number(nextLevel) || 1));
+    if (nextLevel <= 5) return HOURLY_UPGRADE_COSTS[nextLevel] || 0;
+    return Math.round(45000 * Math.pow(1.35, nextLevel - 5));
+  }
+  function hourlyRateForLevel(lvl) {
+    lvl = Math.max(0, Math.floor(Number(lvl) || 0));
+    if (lvl <= 5) return HOURLY_UPGRADE_RATES[lvl] || 0;
+    let val = 260;
+    for (let i = 6; i <= lvl; i++) val = Math.round(val * 1.6);
+    return val;
+  }
   async function buyHourlyUpgrade(key) {
     const k = normalizeNick(key);
     return withLatest(() => {
       const user = db.users[k];
       if (!user) return { ok: false, error: 'Профиль не найден.' };
-      accrueUser(user);
+      if (key === 'admin') return { ok: false, error: 'Админ не может улучшать доход.' };
       const lvl = user.hourlyLevel || 0;
-      if (lvl >= 5) return { ok: false, error: 'Максимальный уровень.' };
-      const cost = HOURLY_UPGRADE_COSTS[lvl + 1];
+      if (lvl >= 1000) return { ok: false, error: 'Максимальный уровень пассивного дохода.' };
+      const cost = hourlyUpgradeCost(lvl + 1);
       if (user.balance < cost) return { ok: false, error: 'Недостаточно @.' };
       user.balance -= cost;
       user.hourlyLevel = lvl + 1;
-      user.hourlyRate = HOURLY_UPGRADE_RATES[user.hourlyLevel];
+      user.hourlyRate = hourlyRateForLevel(user.hourlyLevel);
       if (!user.hourlyLastAccrual) user.hourlyLastAccrual = Date.now();
-      user.questsProgress = user.questsProgress || { taps:0, earned:0, games:0, wins:0, upgrades:0, daily:0 };
+      ensureQuestsDay(user);
       user.questsProgress.upgrades = (user.questsProgress.upgrades || 0) + 1;
-      checkAchievements(user);
-      addHistory({ type: 'out', userKey: k, peer: 'улучшение', amount: cost, memo: 'Покупка пассивного дохода ' + user.hourlyLevel + ' ур.' });
-      return { ok: true, level: user.hourlyLevel, rate: user.hourlyRate, balance: user.balance, cost };
+      const newAch = checkAchievements(user);
+      addHistory({ type: 'out', userKey: k, peer: 'магазин', amount: cost, memo: 'Покупка пассивного дохода ' + user.hourlyLevel + ' ур.' });
+      return { ok: true, level: user.hourlyLevel, rate: user.hourlyRate, balance: user.balance, cost, newAchievements: newAch };
     });
   }
 
@@ -676,8 +705,30 @@
   const WORK_REWARDS = [1, 2, 3, 5, 8];
   const WORK_HOURLY_LIMIT_LEVELS = [60, 120, 200, 350, 600, 1000];
   const WORK_HOURLY_LIMIT_COSTS = [0, 800, 2000, 5000, 12000, 30000];
-  function workHourlyLimitForLevel(lvl) { return WORK_HOURLY_LIMIT_LEVELS[Math.min(Math.max(lvl||0,0),5)] || 60; }
-  function workRewardForLevel(lvl) { return WORK_REWARDS[Math.min(Math.max((lvl||1)-1,0),4)] || 1; }
+  function workRewardForLevel(lvl) {
+    lvl = Math.max(1, Math.floor(Number(lvl) || 1));
+    if (lvl <= 5) return WORK_REWARDS[lvl - 1] || 1;
+    let a = 5, b = 8; // уровни 4 и 5
+    for (let i = 6; i <= lvl; i++) { const c = a + b; a = b; b = c; }
+    return b;
+  }
+  function workUpgradeCost(nextLevel) {
+    nextLevel = Math.max(1, Math.floor(Number(nextLevel) || 1));
+    if (nextLevel <= 5) return WORK_UPGRADE_COSTS[nextLevel - 1] || 0;
+    return Math.round(10000 * Math.pow(1.35, nextLevel - 5));
+  }
+  function workHourlyLimitForLevel(lvl) {
+    lvl = Math.max(0, Math.floor(Number(lvl) || 0));
+    if (lvl <= 5) return WORK_HOURLY_LIMIT_LEVELS[lvl] || 60;
+    let val = 1000;
+    for (let i = 6; i <= lvl; i++) val = Math.round(val * 1.25);
+    return val;
+  }
+  function workHourlyLimitUpgradeCost(nextLevel) {
+    nextLevel = Math.max(1, Math.floor(Number(nextLevel) || 1));
+    if (nextLevel <= 5) return WORK_HOURLY_LIMIT_COSTS[nextLevel] || 0;
+    return Math.round(30000 * Math.pow(1.35, nextLevel - 5));
+  }
 
   function ensureQuestsDay(user) {
     if (!user) return;
@@ -755,16 +806,17 @@
     return withLatest(() => {
       const user = db.users[key];
       if (!user || key === 'admin') return { ok: false, error: 'Профиль не найден.' };
-      if ((user.workLevel || 1) >= 5) return { ok: false, error: 'Максимальный уровень.' };
-      const cost = WORK_UPGRADE_COSTS[user.workLevel || 1];
+      const lvl = user.workLevel || 1;
+      if (lvl >= 1000) return { ok: false, error: 'Максимальный уровень.' };
+      const cost = workUpgradeCost(lvl + 1);
       if (user.balance < cost) return { ok: false, error: 'Недостаточно @.' };
       user.balance -= cost;
-      user.workLevel = (user.workLevel || 1) + 1;
+      user.workLevel = lvl + 1;
       ensureQuestsDay(user);
       user.questsProgress.upgrades = (user.questsProgress.upgrades || 0) + 1;
       const newAch = checkAchievements(user);
       addHistory({ type: 'out', userKey: key, peer: 'магазин', amount: cost, memo: 'Улучшение работы до уровня ' + user.workLevel });
-      return { ok: true, level: user.workLevel, cost, newAchievements: newAch };
+      return { ok: true, level: user.workLevel, reward: workRewardForLevel(user.workLevel), cost, newAchievements: newAch };
     });
   }
 
@@ -773,9 +825,10 @@
     return withLatest(() => {
       const user = db.users[key];
       if (!user || key === 'admin') return { ok: false, error: 'Профиль не найден.' };
-      if ((user.workHourlyLevel || 0) >= 5) return { ok: false, error: 'Максимальный лимит.' };
-      const nextLevel = (user.workHourlyLevel || 0) + 1;
-      const cost = WORK_HOURLY_LIMIT_COSTS[nextLevel];
+      const lvl = user.workHourlyLevel || 0;
+      if (lvl >= 1000) return { ok: false, error: 'Максимальный лимит.' };
+      const nextLevel = lvl + 1;
+      const cost = workHourlyLimitUpgradeCost(nextLevel);
       if (user.balance < cost) return { ok: false, error: 'Недостаточно @.' };
       user.balance -= cost;
       user.workHourlyLevel = nextLevel;
@@ -906,10 +959,10 @@
     const from = Math.max(1, Number(fromValue) || 1);
     const to = Math.max(from + 1, Number(toValue) || (from + 1));
     const ratio = from / to;
-    const base = Math.min(0.90, Math.max(0.18, Math.pow(ratio, 0.22)));
+    const base = Math.min(0.75, Math.max(0.08, Math.pow(ratio, 0.30)));
     const n = Math.max(1, Math.min(10, Math.floor(Number(count) || 1)));
-    const bonus = 1 + 0.28 * (n - 1); // каждая доп. карточка заметно повышает шанс
-    return Math.min(0.95, Math.max(0.05, base * bonus));
+    const bonus = 1 + 0.16 * (n - 1); // доп. карточки повышают шанс умеренно
+    return Math.min(0.85, Math.max(0.04, base * bonus));
   }
   async function upgradeCard(userKey, fromSkinId, toSkinId, count) {
     const key = normalizeNick(userKey);
@@ -1107,14 +1160,18 @@
     workEarn,
     buyWorkUpgrade,
     buyWorkHourlyLimitUpgrade,
-    workHourlyLimitForLevel,
-    workRewardForLevel,
-    accruePassive,
-    depositMoney,
-    withdrawDeposit,
-    buyHourlyUpgrade,
-    HOURLY_UPGRADE_COSTS,
-    HOURLY_UPGRADE_RATES,
+     workHourlyLimitForLevel,
+     workRewardForLevel,
+     workUpgradeCost,
+     workHourlyLimitUpgradeCost,
+     hourlyUpgradeCost,
+     hourlyRateForLevel,
+     accruePassive,
+     depositMoney,
+     withdrawDeposit,
+     buyHourlyUpgrade,
+     HOURLY_UPGRADE_COSTS,
+     HOURLY_UPGRADE_RATES,
     playCoinFlip,
     playDice,
     getCardsCatalog,

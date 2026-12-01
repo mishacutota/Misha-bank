@@ -182,22 +182,32 @@
          <div class="work-bar"><div id="work-bar-fill" class="work-bar-fill"></div></div>
          <p id="work-status" class="note">Тапай честно — анти-автокликер следит за скоростью.</p>
          </div>
-         <div class="work-upgrades">
-           <div class="upgrade-row">
-             <div>
-               <strong>Уровень работы: <span id="work-level-label">1</span></strong>
-               <p class="muted small">Награда за 10 тапов: <span id="work-reward-label">1</span> @</p>
-             </div>
-             <button id="btn-work-upgrade" class="btn primary small" type="button">Улучшить</button>
-           </div>
-           <div class="upgrade-row">
-             <div>
-               <strong>Лимит в час: <span id="work-hourly-limit-label">60</span> @</strong>
-               <p class="muted small">Уровень <span id="work-hourly-level-label">0</span>/5</p>
-             </div>
-             <button id="btn-work-hourly-upgrade" class="btn primary small" type="button">Улучшить</button>
-           </div>
-         </div>
+          <div class="work-upgrades">
+            <div class="upgrade-row">
+              <div>
+                <strong>Уровень работы: <span id="work-level-label">1</span></strong>
+                <p class="muted small">Награда за 10 тапов: <span id="work-reward-label">1</span> @</p>
+                <p class="muted small">Следующий уровень: <span id="work-upgrade-cost">500</span> @</p>
+              </div>
+              <button id="btn-work-upgrade" class="btn primary small" type="button">Улучшить</button>
+            </div>
+            <div class="upgrade-row">
+              <div>
+                <strong>Лимит в час: <span id="work-hourly-limit-label">60</span> @</strong>
+                <p class="muted small">Уровень <span id="work-hourly-level-label">0</span></p>
+                <p class="muted small">Следующий уровень: <span id="work-hourly-upgrade-cost">800</span> @</p>
+              </div>
+              <button id="btn-work-hourly-upgrade" class="btn primary small" type="button">Улучшить</button>
+            </div>
+            <div class="upgrade-row">
+              <div>
+                <strong>Пассивный доход: <span id="work-hourly-income-level">0</span> ур.</strong>
+                <p class="muted small">Доход: <span id="work-hourly-income-rate">0</span> @/час</p>
+                <p class="muted small">Следующий уровень: <span id="work-hourly-income-cost">800</span> @</p>
+              </div>
+              <button id="btn-hourly-upgrade" class="btn primary small" type="button">Улучшить</button>
+            </div>
+          </div>
        </section>
 
        <!-- ---------- ИГРЫ ---------- -->
@@ -215,17 +225,18 @@
            </div>
            <div class="btn-row">
              <button id="btn-deposit" class="btn primary small" type="button">Положить</button>
-             <button id="btn-withdraw" class="btn ghost small" type="button">Снять</button>
-             <button id="btn-accrue" class="btn ghost small" type="button">Начислить проценты</button>
+              <button id="btn-withdraw" class="btn ghost small" type="button">Снять</button>
+              <button id="btn-accrue" class="btn ghost small" type="button">Начислить проценты</button>
+              <button id="btn-withdraw-accrued" class="btn ghost small" type="button">Забрать проценты</button>
            </div>
          </div>
 
          <div class="game-card">
            <h4>⏱ Пассивный доход</h4>
            <p class="muted small">Уровень: <strong id="hourly-level">0</strong> · доход: <strong id="hourly-rate">0</strong> @/час</p>
-           <p class="muted small">Следующий уровень стоит <strong id="hourly-cost">800</strong> @</p>
-           <button id="btn-hourly-upgrade" class="btn primary small" type="button">Купить улучшение</button>
-           <button id="btn-claim-hourly" class="btn ghost small" type="button">Забрать накопленное</button>
+            <p class="muted small">Следующий уровень стоит <strong id="hourly-cost">800</strong> @</p>
+            <p class="muted small">Улучшение доступно во вкладке «Работа».</p>
+            <button id="btn-claim-hourly" class="btn ghost small" type="button">Забрать накопленное</button>
            <p class="muted small">Накоплено: <strong id="hourly-accrued">0</strong> @</p>
          </div>
        </section>
