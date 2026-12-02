@@ -5,10 +5,12 @@
   const SESSION_KEY = 'misha-bank-session-v1';
   const store = window.BankStore;
   const el = (id) => document.getElementById(id);
-  const state = { key: null, user: null, sendAmount: 0, adminTargetKey: '', adminAmount: 0, mode: 'login', nextDailyAt: 0, busy: false, isAdmin: false, lastRecipient: '', netDown: false, workTaps: 0, settingsOpen: false, pendingAvatar: '', sessionEarned: 0, shopRarity: 'all' };
+  const state = { key: null, user: null, sendAmount: 0, adminTargetKey: '', adminAmount: 0, adminCardSearch: '', mode: 'login', nextDailyAt: 0, busy: false, isAdmin: false, lastRecipient: '', netDown: false, workTaps: 0, settingsOpen: false, pendingAvatar: '', sessionEarned: 0, shopRarity: 'all', activeTab: 'profile', lbPage: 0, profileViewKey: '' };
+  const UPGRADE_CAP = (store && store.UPGRADE_CAP) ? store.UPGRADE_CAP : 1000000;
   const number = (value) => new Intl.NumberFormat('ru-RU').format(value);
   let toastTimer = null;
   let dailyTimer = null;
+  let accrualTimer = null;
   let syncTimer = null;
   let searchTimer = null;
   let lastSyncAt = 0;
@@ -75,8 +77,10 @@
   function logout() {
     try { localStorage.removeItem(SESSION_KEY); } catch (_) { /* ignore */ }
     clearInterval(dailyTimer);
+    clearInterval(accrualTimer);
     clearInterval(syncTimer);
     document.removeEventListener('visibilitychange', handleVisibility);
+    window.removeEventListener('focus', handleFocus);
     lastSyncAt = 0;
     state.key = null;
     state.user = null;
@@ -108,41 +112,58 @@
     }
     await syncFromServer(true);
     renderAll();
-    switchTab('wallet');
+    state.lbPage = 0;
+    switchTab(state.isAdmin ? 'bank' : 'profile');
+    // Тикаем таймер бонуса каждую секунду — «готово через…» больше не ждёт минуты.
     clearInterval(dailyTimer);
-    dailyTimer = setInterval(() => { renderDaily(); tryAutoDaily(); (async () => { if (state.key && document.visibilityState === 'visible') { await store.accruePassive(state.key); state.user = store.getUser(state.key); renderHeader(); renderDeposit(); } })(); }, 60000);
+    dailyTimer = setInterval(() => { if (state.user) renderDaily(); }, 1000);
+    // Начисления и авто-бонус — раз в 15 секунд (раньше раз в минуту).
+    clearInterval(accrualTimer);
+    accrualTimer = setInterval(() => {
+      if (!state.key || state.busy || document.visibilityState !== 'visible') return;
+      tryAutoDaily();
+      store.accruePassive(state.key).then(() => {
+        state.user = store.getUser(state.key);
+        renderHeader();
+        renderPanel(state.activeTab || 'profile');
+      }).catch(() => { /* сеть пропала — не мешаем интерфейсу */ });
+    }, 15000);
+    // Мгновенное отображение «накоплено» на вкладке депозита и в работе.
     clearInterval(syncTimer);
-    syncTimer = setInterval(() => { if (document.visibilityState === 'visible') syncFromServer(false); }, 60000);
+    syncTimer = setInterval(() => { if (document.visibilityState === 'visible') syncFromServer(false); }, 4000);
     document.removeEventListener('visibilitychange', handleVisibility);
     document.addEventListener('visibilitychange', handleVisibility);
+    window.removeEventListener('focus', handleFocus);
+    window.addEventListener('focus', handleFocus);
   }
 
   function updateAdminVisibility() {
     const tabAdmin = el('tab-admin');
     if (tabAdmin) tabAdmin.classList.toggle('hidden', !state.isAdmin);
-    const tabWork = el('tab-work');
-    if (tabWork) tabWork.classList.toggle('hidden', state.isAdmin);
-    const tabWallet = document.querySelector('.tab[data-tab="wallet"]');
-    const tabSend = document.querySelector('.tab[data-tab="send"]');
-    if (tabWallet) tabWallet.classList.toggle('hidden', state.isAdmin);
-    if (tabSend) tabSend.classList.toggle('hidden', state.isAdmin);
-    // bank tab always visible
+    // У админа остаются только «Топ» и «Админ панель», остальные вкладки убраны.
+    const ADMIN_TABS = { bank: true, admin: true };
+    document.querySelectorAll('.tab').forEach(tab => {
+      const name = tab.dataset.tab;
+      if (name === 'admin') return;
+      const hide = state.isAdmin ? !ADMIN_TABS[name] : (name === 'work');
+      tab.classList.toggle('hidden', hide);
+    });
     if (state.isAdmin) {
       const active = document.querySelector('.tab.active');
-      if (active && (active.dataset.tab === 'wallet' || active.dataset.tab === 'send' || active.dataset.tab === 'work')) {
-        switchTab('bank');
-      }
-    } else {
-      if (document.querySelector('.tab.active') && document.querySelector('.tab.active').dataset.tab === 'admin') {
-        switchTab('wallet');
-      }
+      if (!active || !ADMIN_TABS[active.dataset.tab]) switchTab('bank');
+    } else if (document.querySelector('.tab.active') && document.querySelector('.tab.active').dataset.tab === 'admin') {
+      switchTab('profile');
     }
     const dailyBanner = el('daily-banner');
     if (dailyBanner) dailyBanner.classList.toggle('hidden', state.isAdmin || !(state.user && state.user.dailyEnabled !== false));
   }
 
   function handleVisibility() {
-    if (document.visibilityState === 'visible' && state.key) syncFromServer(false);
+    if (document.visibilityState === 'visible' && state.key) syncFromServer(true);
+  }
+
+  function handleFocus() {
+    if (state.key) syncFromServer(true);
   }
 
   async function tryAutoDaily() {
@@ -165,10 +186,12 @@
   async function syncFromServer(force) {
     if (!state.key || state.busy) return;
     const now = Date.now();
-    if (!force && now - lastSyncAt < 30000) return;
+    if (!force && now - lastSyncAt < 3000) return;
     lastSyncAt = now;
     const prevBalance = state.user ? store.total(state.user) : null;
-    const ok = await store.pull();
+    // force: обновление «всего» всегда идёт за самыми свежими данными,
+    // а не из кэша мгновенных действий.
+    const ok = await store.pull(true);
     state.user = store.getUser(state.key);
     if (!ok) {
       state.netDown = true;
@@ -190,13 +213,24 @@
   }
 
   function switchTab(tab) {
+    state.activeTab = tab;
     document.querySelectorAll('.tab').forEach(btn => btn.classList.toggle('active', btn.dataset.tab === tab));
     document.querySelectorAll('[data-panel]').forEach(panel => panel.classList.toggle('hidden', panel.dataset.panel !== tab));
-    if (tab === 'admin') renderAdmin();
-    if (tab === 'work') renderWork();
-    if (tab === 'games') renderGames();
-    if (tab === 'deposit') renderDeposit();
-    if (tab === 'cards') renderCards();
+    renderPanel(tab);
+  }
+
+  // Перерисовываем только активную вкладку — так интерфейс реагирует мгновенно.
+  function renderPanel(tab) {
+    if (!state.user) return;
+    if (tab === 'profile') renderProfile();
+    else if (tab === 'wallet') renderWallet();
+    else if (tab === 'send') renderSend();
+    else if (tab === 'work') renderWork();
+    else if (tab === 'games') renderGames();
+    else if (tab === 'deposit') renderDeposit();
+    else if (tab === 'cards') renderCards();
+    else if (tab === 'bank') renderBank();
+    else if (tab === 'admin') renderAdmin();
   }
 
   function renderHeader() {
@@ -234,6 +268,148 @@
       const seconds = Math.floor((remaining % 60000) / 1000);
       el('daily-timer').textContent = `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
     }
+  }
+
+  let skinCache = null;
+  function skins() {
+    if (!skinCache && Array.isArray(window.SKINS_CATALOG)) skinCache = window.SKINS_CATALOG;
+    return skinCache || [];
+  }
+  function skinMap() {
+    const map = {};
+    for (const c of skins()) map[c.id] = c;
+    return map;
+  }
+  function avatarText(user) {
+    const av = user && user.avatar ? String(user.avatar).trim() : '';
+    if (av) return escapeHtml(av);
+    const nick = (user && user.nick) ? user.nick : '?';
+    return escapeHtml(nick.slice(0, 1).toUpperCase());
+  }
+  function ownedCardEntries(user) {
+    const map = skinMap();
+    const cards = (user && user.cards) || {};
+    const out = [];
+    for (const [id, count] of Object.entries(cards)) {
+      const card = map[id];
+      const n = Math.floor(Number(count) || 0);
+      if (card && n > 0) out.push({ card, count: n });
+    }
+    out.sort((a, b) => (b.card.value * b.count) - (a.card.value * a.count));
+    return out;
+  }
+  function cardTileHtml(card, count) {
+    return `<div class="card-tile rarity-${card.rarity}">
+      <div class="card-emoji">${card.emoji}</div>
+      <div class="card-name">${escapeHtml(card.name)}</div>
+      <div class="card-rarity">${card.rarityEmoji} ${card.rarityLabel}</div>
+      <div class="card-value">${number(card.value)} @</div>
+      <div class="card-count">×${number(count)}</div>
+    </div>`;
+  }
+  function profileTile(icon, label, value, tone) {
+    return `<div class="profile-stat${tone ? ' ' + tone : ''}">
+      <span class="profile-stat-ico">${icon}</span>
+      <span class="profile-stat-label">${label}</span>
+      <strong>${value}</strong>
+    </div>`;
+  }
+
+  function buildProfileHtml(user) {
+    if (!user) return '';
+    const vis = user.profile || {};
+    const can = field => vis[field] !== false;
+    const entries = ownedCardEntries(user);
+    const totalCards = entries.reduce((sum, e) => sum + e.count, 0);
+    const collectionValue = entries.reduce((sum, e) => sum + e.card.value * e.count, 0);
+    const unlocked = new Set(user.achievements || []);
+    const achAll = store.ACHIEVEMENTS || [];
+    const sinceText = user.createdAt
+      ? new Date(user.createdAt).toLocaleDateString('ru-RU', { day: '2-digit', month: 'long', year: 'numeric' })
+      : '';
+
+    const tiles = [];
+    if (can('balance')) tiles.push(profileTile('💰', 'Баланс', `${number(user.balance || 0)} @`, 'accent'));
+    if (can('deposit')) tiles.push(profileTile('🏦', 'Депозит', `${number(user.deposit || 0)} @`, ''));
+    if (can('cards')) {
+      tiles.push(profileTile('🃏', 'Карточек', `${number(totalCards)} шт.`, ''));
+      tiles.push(profileTile('⭐', 'Уникальных', number(entries.length), ''));
+      tiles.push(profileTile('💎', 'Коллекция', `${number(collectionValue)} @`, 'gold'));
+    }
+    if (can('stats')) {
+      const played = user.gamesPlayed || 0;
+      const wins = user.gamesWon || 0;
+      const rate = played > 0 ? Math.round((wins / played) * 100) : 0;
+      tiles.push(profileTile('🎮', 'Игр', number(played), ''));
+      tiles.push(profileTile('🏅', 'Побед', `${number(wins)} · ${rate}%`, ''));
+      tiles.push(profileTile('📈', 'Заработано', `${number(user.totalEarned || 0)} @`, ''));
+    }
+
+    const chips = [];
+    if (can('cards')) chips.push(`<span class="profile-chip">🃏 ${number(totalCards)} карточек</span>`);
+    if (can('achievements')) chips.push(`<span class="profile-chip">🏆 ${number(unlocked.size)} достижений</span>`);
+    chips.push(`<span class="profile-chip">⛏️ Уровень работы ${user.workLevel || 1}</span>`);
+
+    const cardsBlock = !can('cards') ? '' : (entries.length
+      ? `<div class="profile-cards-head">
+           <h4 class="section-title small">Карточки</h4>
+           <span class="profile-cards-total">${number(totalCards)} шт. · ${number(collectionValue)} @</span>
+         </div>
+         <div class="cards-grid profile-cards">${entries.map(e => cardTileHtml(e.card, e.count)).join('')}</div>`
+      : `<h4 class="section-title small">Карточки</h4>
+         <p class="muted small empty-inline">Карточек пока нет — их можно купить в разделе «Карты».</p>`);
+
+    const achBlock = (can('achievements') && achAll.length)
+      ? `<h4 class="section-title small">Достижения</h4>
+         <div class="achievements-list">${achAll.map(a => {
+           const on = unlocked.has(a.id);
+           return `<div class="ach ${on ? 'unlocked' : 'locked'}" title="${escapeHtml(a.desc)}"><span class="ach-icon">${on ? '🏆' : '🔒'}</span><span class="ach-title">${escapeHtml(a.title)}</span></div>`;
+         }).join('')}</div>`
+      : '';
+
+    return `
+      <div class="profile-hero">
+        <div class="profile-avatar">${avatarText(user)}</div>
+        <div class="profile-identity">
+          <h2 class="profile-nick">${escapeHtml(user.nick || '')}</h2>
+          <p class="profile-since">${can('since') && sinceText ? 'в MISHA BANK с ' + escapeHtml(sinceText) : 'игрок MISHA BANK'}</p>
+          <div class="profile-chips">${chips.join('')}</div>
+        </div>
+      </div>
+      ${tiles.length ? `<div class="profile-stats">${tiles.join('')}</div>` : ''}
+      ${cardsBlock}
+      ${achBlock}`;
+  }
+
+  function renderProfile() {
+    const box = el('profile-view');
+    if (!box || !state.user) return;
+    box.innerHTML = `<div class="profile-toolbar">
+        <div>
+          <h3 class="section-title">Мой профиль</h3>
+          <p class="muted small">Так тебя видят другие игроки в топе.</p>
+        </div>
+        <button id="btn-edit-profile" class="btn ghost small" type="button">⚙ Что показывать</button>
+      </div>` + buildProfileHtml(state.user);
+    const editBtn = el('btn-edit-profile');
+    if (editBtn) editBtn.addEventListener('click', openSettings);
+  }
+
+  function openUserProfile(userKey) {
+    const user = store.getUser(userKey);
+    if (!user) { toast('Игрок не найден', true); return; }
+    const body = el('public-profile-body');
+    const modal = el('profile-modal');
+    if (!body || !modal) return;
+    state.profileViewKey = userKey;
+    body.innerHTML = buildProfileHtml(user);
+    modal.classList.remove('hidden');
+  }
+
+  function closeUserProfile() {
+    state.profileViewKey = '';
+    const modal = el('profile-modal');
+    if (modal) modal.classList.add('hidden');
   }
 
   function renderWallet() {
@@ -276,7 +452,8 @@
       }
       const avatarHtml = peerAvatar ? `<span class="hist-avatar">${peerAvatar}</span>` : '';
       return `
-        <li class="hist-item ${item.type === 'out' ? 'out' : 'in'}">
+        <li class="hist-item ${item.type === 'out' ? 'out' : 'in'}" data-hist-id="${escapeHtml(item.id || '')}">
+          <button class="hist-del" type="button" data-del-hist="${escapeHtml(item.id || '')}" title="Удалить это событие" aria-label="Удалить это событие">🗑</button>
           ${avatarHtml}
           <div class="hist-main">
             <strong>${escapeHtml(label)}</strong>
@@ -286,6 +463,18 @@
           ${amountHtml}
         </li>`;
     }).join('');
+  }
+
+  async function doDeleteHistory(entryId) {
+    if (state.busy || !state.key || !entryId) return;
+    setBusy(true);
+    let result;
+    try { result = await store.deleteHistoryEntry(state.key, entryId); }
+    catch (_) { result = { ok: false, error: 'Ошибка сети. Попробуй ещё раз.' }; }
+    setBusy(false);
+    if (!result.ok) { toast(result.error || 'Не удалось удалить', true); return; }
+    toast('🗑 Событие удалено');
+    renderWallet();
   }
 
   function renderRecentRecipients() {
@@ -342,13 +531,13 @@
     const costEl = el('work-upgrade-cost');
     if (costEl) {
       const nextCost = store.workUpgradeCost ? store.workUpgradeCost(lvl + 1) : 0;
-      costEl.textContent = (lvl >= 1000) ? 'макс' : number(nextCost);
+      costEl.textContent = (lvl >= UPGRADE_CAP) ? 'макс' : number(nextCost);
     }
     const btnUp = el('btn-work-upgrade');
     if (btnUp) {
       const nextCost = store.workUpgradeCost ? store.workUpgradeCost(lvl + 1) : 0;
-      btnUp.disabled = state.busy || lvl >= 1000 || (state.user.balance || 0) < nextCost;
-      btnUp.textContent = lvl >= 1000 ? 'Макс' : 'Улучшить';
+      btnUp.disabled = state.busy || lvl >= UPGRADE_CAP || (state.user.balance || 0) < nextCost;
+      btnUp.textContent = lvl >= UPGRADE_CAP ? 'Макс' : 'Улучшить';
     }
     const hl = state.user.workHourlyLevel || 0;
     const hlEl = el('work-hourly-level-label');
@@ -365,13 +554,13 @@
     const hlCostEl = el('work-hourly-upgrade-cost');
     if (hlCostEl) {
       const nextCost = store.workHourlyLimitUpgradeCost ? store.workHourlyLimitUpgradeCost(hl + 1) : 0;
-      hlCostEl.textContent = (hl >= 1000) ? 'макс' : number(nextCost);
+      hlCostEl.textContent = (hl >= UPGRADE_CAP) ? 'макс' : number(nextCost);
     }
     const btnHl = el('btn-work-hourly-upgrade');
     if (btnHl) {
       const nextCost = store.workHourlyLimitUpgradeCost ? store.workHourlyLimitUpgradeCost(hl + 1) : 0;
-      btnHl.disabled = state.busy || hl >= 1000 || (state.user.balance || 0) < nextCost;
-      btnHl.textContent = hl >= 1000 ? 'Макс' : 'Улучшить';
+      btnHl.disabled = state.busy || hl >= UPGRADE_CAP || (state.user.balance || 0) < nextCost;
+      btnHl.textContent = hl >= UPGRADE_CAP ? 'Макс' : 'Улучшить';
     }
   }
 
@@ -382,17 +571,13 @@
 
   function renderGames() {
     if (!state.user) return;
-    const u = state.user;
-    const lvl = u.workLevel || 1;
-    const lvlEl = el('work-level'); if (lvlEl) lvlEl.textContent = lvl;
-    const rewEl = el('work-reward'); if (rewEl) rewEl.textContent = store.workRewardForLevel(lvl);
-    const nextWorkCost = store.workUpgradeCost ? store.workUpgradeCost(lvl + 1) : 0;
-    const costEl = el('upgrade-cost');
-    if (costEl) costEl.textContent = (lvl >= 1000) ? 'макс' : number(nextWorkCost);
-    const btnUp = el('btn-upgrade');
-    if (btnUp) btnUp.disabled = state.busy || lvl >= 1000 || (u.balance || 0) < nextWorkCost;
+    renderQuests();
+    renderAchievements();
+    renderGameStats();
+  }
 
-    // quests
+  function renderQuests() {
+    if (!state.user) return;
     const qres = store.getQuests(state.key);
     const qlist = el('quests-list');
     if (qlist && qres && qres.ok) {
@@ -426,7 +611,11 @@
       });
     }
 
-    // achievements
+  }
+
+  function renderAchievements() {
+    if (!state.user) return;
+    const u = state.user;
     const alist = el('achievements-list');
     if (alist) {
       const unlocked = new Set(u.achievements || []);
@@ -440,14 +629,21 @@
       }).join('');
     }
 
-    // stats
-    const setStat = (id, val) => { const e = el(id); if (e) e.textContent = number(val || 0); };
-    setStat('stat-earned', u.totalEarned);
-    setStat('stat-taps', u.totalTaps);
-    setStat('stat-games', u.gamesPlayed);
-    setStat('stat-wins', u.gamesWon);
-    setStat('stat-gambled', u.totalGambled);
-    setStat('stat-best', u.biggestWin);
+  }
+
+  function renderGameStats() {
+    if (!state.user) return;
+    const u = state.user;
+    const setStat = (id, val) => { const e = el(id); if (e) e.textContent = val; };
+    setStat('stat-earned', number(u.totalEarned || 0));
+    setStat('stat-taps', number(u.totalTaps || 0));
+    setStat('stat-games', number(u.gamesPlayed || 0));
+    setStat('stat-wins', number(u.gamesWon || 0));
+    setStat('stat-gambled', number(u.totalGambled || 0));
+    setStat('stat-best', number(u.biggestWin || 0));
+    const played = u.gamesPlayed || 0;
+    const rate = played > 0 ? Math.round(((u.gamesWon || 0) / played) * 100) : 0;
+    setStat('stat-winrate', rate + '%');
   }
 
   function renderDeposit() {
@@ -469,9 +665,9 @@
     const lvl = u.hourlyLevel || 0;
     const nextCost = store.hourlyUpgradeCost ? store.hourlyUpgradeCost(lvl + 1) : 0;
     const costEl = el('hourly-cost');
-    if (costEl) costEl.textContent = (lvl >= 1000) ? 'макс' : number(nextCost);
+    if (costEl) costEl.textContent = (lvl >= UPGRADE_CAP) ? 'макс' : number(nextCost);
     const btnUp = el('btn-deposit-hourly-upgrade');
-    if (btnUp) btnUp.disabled = state.busy || lvl >= 1000 || (u.balance || 0) < nextCost;
+    if (btnUp) btnUp.disabled = state.busy || lvl >= UPGRADE_CAP || (u.balance || 0) < nextCost;
     // accrued estimate
     const now = Date.now();
     const last = u.hourlyLastAccrual || now;
@@ -491,7 +687,7 @@
     const totalCards = Object.values(cards).reduce((a,b)=>a+b,0);
     if (cntEl) cntEl.textContent = number(totalCards);
 
-    const cat = await store.getCardsCatalog();
+    const cat = skins();
     const byId = Object.fromEntries(cat.map(c => [c.id, c]));
 
     // inventory
@@ -796,11 +992,21 @@
     if (!recipient || recipient.key === state.key || recipient.key === 'admin') { toast('Проверь ник получателя', true); updateSendTotals(); return; }
     if (amount > store.total(state.user)) { toast('Недостаточно @', true); return; }
     state.lastRecipient = raw;
+    const before = state.user;
     setBusy(true);
     el('btn-send').disabled = true;
+    // Мгновенный отклик: баланс уменьшается сразу, не дожидаясь сервера.
+    state.user = Object.assign({}, state.user, { balance: Math.max(0, store.total(state.user) - amount) });
+    renderHeader();
+    updateSendTotals();
     const result = await store.transfer(state.key, raw, amount, message);
     setBusy(false);
-    if (!result.ok) { toast(result.error, true); updateSendTotals(); return; }
+    if (!result.ok) {
+      state.user = store.getUser(state.key) || before;
+      renderHeader(); renderSend();
+      toast(result.error, true);
+      return;
+    }
     state.user = store.getUser(state.key);
     el('send-amount').value = '';
     el('to-nick').value = '';
@@ -809,21 +1015,41 @@
     toast(`@ отправлены игроку ${recipient.nick}!`);
   }
 
+  const LB_PAGE_SIZE = 40;
+
   function renderBank() {
-    const top = store.getLeaderboard();
-    el('leaderboard').innerHTML = top.length
-      ? top.map((row, index) => {
-          const av = row.avatar || '';
-          const avatarHtml = av.trim() ? escapeHtml(av) : escapeHtml(row.nick.slice(0,1).toUpperCase());
+    const list = el('leaderboard');
+    if (!list) return;
+    const all = store.getLeaderboard();
+    const shownCount = Math.min(all.length, (state.lbPage + 1) * LB_PAGE_SIZE);
+    const rows = all.slice(0, shownCount);
+    list.innerHTML = rows.length
+      ? rows.map((row, index) => {
+          const rank = index + 1;
+          const medal = rank <= 3 ? ['🥇', '🥈', '🥉'][rank - 1] : '';
+          const avatarHtml = row.avatar && String(row.avatar).trim()
+            ? escapeHtml(row.avatar)
+            : escapeHtml(row.nick.slice(0, 1).toUpperCase());
           return `
-          <li class="${row.key === state.key ? 'me' : ''}">
-            <span class="lb-rank">${index + 1}</span>
+          <li class="lb-row${row.key === state.key ? ' me' : ''}" data-user="${escapeHtml(row.key)}" role="button" tabindex="0">
+            <span class="lb-rank">${medal || rank}</span>
             <span class="lb-avatar">${avatarHtml}</span>
             <span class="lb-nick">${escapeHtml(row.nick)}</span>
             <span class="lb-sum">${number(row.value)} @</span>
+            <span class="lb-chevron">›</span>
           </li>`;
         }).join('')
       : '<li><span class="lb-nick muted">Пока один ты</span></li>';
+
+    const more = el('leaderboard-more');
+    if (more) {
+      if (all.length > shownCount) {
+        more.innerHTML = `<button id="btn-lb-more" class="btn ghost" type="button">Далее · ещё ${Math.min(LB_PAGE_SIZE, all.length - shownCount)}</button>
+          <span class="muted small">Показано ${shownCount} из ${all.length}</span>`;
+      } else {
+        more.innerHTML = all.length ? `<span class="muted small">Это все игроки · ${all.length}</span>` : '';
+      }
+    }
   }
 
   function renderAdmin() {
@@ -875,6 +1101,52 @@
           <button type="button" class="btn ghost small" data-act="remove">Забрать</button>
         </div>
       </div>`;
+
+    // Полный список карт: у каждой можно вписать количество и выдать/забрать.
+    const cardList = el('admin-card-list');
+    const cardSummary = el('admin-card-summary');
+    if (cardList) {
+      const cat = skins();
+      const owned = user.cards || {};
+      const totalOwned = Object.values(owned).reduce((a, b) => a + (Number(b) || 0), 0);
+      if (cardSummary) cardSummary.textContent = 'у игрока ' + number(totalOwned) + ' шт.';
+      const query = String(state.adminCardSearch || '').trim().toLowerCase();
+      const parts = [];
+      for (const c of cat) {
+        const n = Math.floor(Number(owned[c.id] || 0));
+        const hay = (c.name + ' ' + c.id + ' ' + c.rarityLabel).toLowerCase();
+        parts.push(`<div class="admin-card-item${query && hay.indexOf(query) === -1 ? ' hidden' : ''}" data-search="${escapeHtml(hay)}">
+          <span class="admin-card-emoji">${c.emoji}</span>
+          <div class="admin-card-info">
+            <strong>${escapeHtml(c.name)}</strong>
+            <small>${c.rarityEmoji} ${c.rarityLabel} · ${number(c.value)} @</small>
+          </div>
+          <span class="admin-card-owned">×${number(n)}</span>
+          <input class="admin-card-qty" data-card-qty="${c.id}" type="number" min="1" max="1000000" step="1" inputmode="numeric" value="1" />
+          <button type="button" class="btn primary small" data-card-add="${c.id}">Выдать</button>
+          <button type="button" class="btn ghost small" data-card-remove="${c.id}">Забрать</button>
+        </div>`);
+      }
+      cardList.innerHTML = parts.join('') || '<div class="empty">Карты не найдены</div>';
+      const search = el('admin-card-search');
+      if (search && search.value !== (state.adminCardSearch || '')) search.value = state.adminCardSearch || '';
+    }
+  }
+
+  async function doAdminCard(cardId, mode) {
+    if (state.busy) return;
+    if (!state.adminTargetKey) { toast('Выбери игрока', true); return; }
+    const input = document.querySelector('.admin-card-qty[data-card-qty="' + cardId + '"]');
+    const qty = Math.floor(Number(input ? input.value : 1));
+    if (!Number.isInteger(qty) || qty < 1) { toast('Укажи количество', true); return; }
+    setBusy(true);
+    const r = await store.adjustUserCard(state.adminTargetKey, cardId, mode === 'add' ? Math.min(qty, 1000000) : -Math.min(qty, 1000000));
+    setBusy(false);
+    if (!r.ok) { toast(r.error, true); return; }
+    if (r.added === 0) toast('У игрока нет этой карты', true);
+    else toast(mode === 'add' ? '🃏 Выдано: ' + number(r.added) + ' шт.' : '🗑 Забрано: ' + number(-r.added) + ' шт.');
+    if (state.key) state.user = store.getUser(state.key);
+    renderAdmin();
   }
 
   async function doDeleteUser(key) {
@@ -939,14 +1211,8 @@
 
   function renderAll() {
     renderHeader();
-    renderWallet();
-    renderSend();
-    renderWork();
-    renderGames();
-    renderDeposit();
-    renderCards();
-    renderBank();
-    if (state.isAdmin && document.querySelector('[data-panel="admin"]:not(.hidden)')) renderAdmin();
+    renderDaily();
+    renderPanel(state.activeTab || 'profile');
     updateAdminVisibility();
   }
 
@@ -1018,6 +1284,14 @@
         `<button type="button" class="avatar-choice ${state.pendingAvatar === e ? 'selected' : ''}" data-emoji="${escapeHtml(e)}">${e}</button>`
       ).join('');
     }
+    const vis = state.user.profile || {};
+    const setVis = (id, field) => { const node = el(id); if (node) node.checked = vis[field] !== false; };
+    setVis('settings-show-balance', 'balance');
+    setVis('settings-show-cards', 'cards');
+    setVis('settings-show-since', 'since');
+    setVis('settings-show-deposit', 'deposit');
+    setVis('settings-show-stats', 'stats');
+    setVis('settings-show-achievements', 'achievements');
     const toggle = el('settings-daily-toggle');
     if (toggle) toggle.checked = state.user.dailyEnabled !== false;
     const oldPin = el('settings-old-pin'); if (oldPin) oldPin.value = '';
@@ -1048,6 +1322,29 @@
     toast('ПИН-код изменён');
     el('settings-old-pin').value = '';
     el('settings-new-pin').value = '';
+  }
+
+  async function saveProfileSettings() {
+    if (state.busy || !state.key) return;
+    const patch = {
+      balance: Boolean(el('settings-show-balance') && el('settings-show-balance').checked),
+      cards: Boolean(el('settings-show-cards') && el('settings-show-cards').checked),
+      since: Boolean(el('settings-show-since') && el('settings-show-since').checked),
+      deposit: Boolean(el('settings-show-deposit') && el('settings-show-deposit').checked),
+      stats: Boolean(el('settings-show-stats') && el('settings-show-stats').checked),
+      achievements: Boolean(el('settings-show-achievements') && el('settings-show-achievements').checked)
+    };
+    setBusy(true);
+    let result;
+    try { result = await store.setProfileVisibility(state.key, patch); }
+    catch (_) { result = { ok: false, error: 'Ошибка сети. Попробуй ещё раз.' }; }
+    setBusy(false);
+    if (!result.ok) { toast(result.error || 'Не удалось сохранить', true); return; }
+    state.user = store.getUser(state.key);
+    renderHeader();
+    renderProfile();
+    renderSettings();
+    toast('Профиль обновлён');
   }
 
   async function saveDailySetting() {
@@ -1090,6 +1387,8 @@
     if (btnChangePin) btnChangePin.addEventListener('click', changePin);
     const btnSaveDaily = el('btn-save-daily');
     if (btnSaveDaily) btnSaveDaily.addEventListener('click', saveDailySetting);
+    const btnSaveProfile = el('btn-save-profile');
+    if (btnSaveProfile) btnSaveProfile.addEventListener('click', saveProfileSettings);
   }
 
   // Work clicker with anti-autoclicker
@@ -1173,63 +1472,62 @@
       });
    }
 
+  async function playGame(kind, choice) {
+    if (state.busy || !state.key) return;
+    const amountNode = el(kind === 'coin' ? 'coin-amount' : 'dice-amount');
+    const resEl = el(kind === 'coin' ? 'coin-result' : 'dice-result');
+    const amt = Math.floor(Number(amountNode ? amountNode.value : 0));
+    if (!Number.isInteger(amt) || amt < 1) {
+      if (resEl) resEl.textContent = 'Укажи ставку от 1 @';
+      return;
+    }
+    setBusy(true);
+    if (resEl) resEl.textContent = 'Крутим…';
+    let r;
+    try {
+      r = kind === 'coin'
+        ? await store.playCoinFlip(state.key, amt, choice)
+        : await store.playDice(state.key, amt, choice);
+    } catch (_) {
+      r = { ok: false, error: 'Ошибка сети. Попробуй ещё раз.' };
+    } finally {
+      setBusy(false);
+    }
+    if (!r.ok) {
+      if (resEl) resEl.textContent = '⚠️ ' + (r.error || 'Не удалось сыграть');
+      toast(r.error || 'Не удалось сыграть', true);
+      return;
+    }
+    state.user = store.getUser(state.key);
+    renderHeader();
+    renderGameStats();
+    renderQuests();
+    renderAchievements();
+    if (kind === 'coin') {
+      const side = r.result === 'heads' ? 'орёл' : 'решка';
+      if (resEl) resEl.textContent = r.win
+        ? `✅ Выпал ${side} — выигрыш ${number(r.payout)} @ (ставка ${number(amt)} @)`
+        : `❌ Выпал ${side} — проигрыш ${number(amt)} @`;
+    } else if (resEl) {
+      resEl.textContent = r.win
+        ? `✅ Выпало ${r.roll} — выигрыш ${number(r.payout)} @ (ставка ${number(amt)} @)`
+        : `❌ Выпало ${r.roll} — проигрыш ${number(amt)} @`;
+    }
+    toast(r.win ? `🎉 +${number(Math.max(0, r.payout - amt))} @` : `−${number(amt)} @`, !r.win);
+    if (r.newAchievements && r.newAchievements.length) {
+      for (const a of r.newAchievements) toast('🏆 Достижение: ' + achTitle(a));
+    }
+  }
+
   function bindGames() {
-    const btnUp = el('btn-upgrade');
-    if (btnUp) btnUp.addEventListener('click', async () => {
-      setBusy(true);
-      const r = await store.buyWorkUpgrade(state.key);
-      setBusy(false);
-      if (r.ok) {
-        state.user = store.getUser(state.key);
-        renderHeader(); renderGames(); renderWork();
-        toast('🛠 Уровень работы: ' + r.level);
-        if (r.newAchievements && r.newAchievements.length) for (const a of r.newAchievements) toast('🏆 Достижение: ' + achTitle(a));
-      } else toast(r.error, true);
-    });
-
-     const playCoin = async (choice) => {
-       if (state.busy) return;
-       const amt = Number(el('coin-amount').value);
-      setBusy(true);
-      const r = await store.playCoinFlip(state.key, amt, choice);
-      setBusy(false);
-      const resEl = el('coin-result');
-      if (r.ok) {
-        state.user = store.getUser(state.key);
-        renderHeader(); renderGames();
-        if (resEl) resEl.textContent = (r.win ? '✅ Выпал ' + (r.result === 'heads' ? 'орёл' : 'решка') + ' — выигрыш ' + number(r.payout) + ' @' : '❌ Выпал ' + (r.result === 'heads' ? 'орёл' : 'решка') + ' — проигрыш');
-        if (r.newAchievements && r.newAchievements.length) for (const a of r.newAchievements) toast('🏆 Достижение: ' + achTitle(a));
-      } else {
-        if (resEl) resEl.textContent = r.error;
-        toast(r.error, true);
-      }
-    };
     const btnHeads = el('btn-coin-heads');
-    if (btnHeads) btnHeads.addEventListener('click', () => playCoin('heads'));
+    if (btnHeads) btnHeads.addEventListener('click', () => playGame('coin', 'heads'));
     const btnTails = el('btn-coin-tails');
-    if (btnTails) btnTails.addEventListener('click', () => playCoin('tails'));
-
-     document.querySelectorAll('.dice-btn').forEach(btn => {
-       btn.addEventListener('click', async () => {
-         if (state.busy) return;
-         const amt = Number(el('dice-amount').value);
-        const guess = Number(btn.dataset.guess);
-        setBusy(true);
-        const r = await store.playDice(state.key, amt, guess);
-        setBusy(false);
-        const resEl = el('dice-result');
-        if (r.ok) {
-          state.user = store.getUser(state.key);
-          renderHeader(); renderGames();
-          if (resEl) resEl.textContent = (r.win ? '✅ Выпало ' + r.roll + ' — выигрыш ' + number(r.payout) + ' @' : '❌ Выпало ' + r.roll + ' — проигрыш');
-          if (r.newAchievements && r.newAchievements.length) for (const a of r.newAchievements) toast('🏆 Достижение: ' + achTitle(a));
-        } else {
-          if (resEl) resEl.textContent = r.error;
-          toast(r.error, true);
-        }
-      });
+    if (btnTails) btnTails.addEventListener('click', () => playGame('coin', 'tails'));
+    document.querySelectorAll('.dice-btn').forEach(btn => {
+      btn.addEventListener('click', () => playGame('dice', Number(btn.dataset.guess)));
     });
-   }
+  }
 
    function bindDeposit() {
      const depInput = el('deposit-input');
@@ -1239,6 +1537,13 @@
         const amt = Number(depInput ? depInput.value : 0);
         if (!Number.isInteger(amt) || amt <= 0) { toast('Укажи сумму', true); return; }
         setBusy(true);
+        const before = state.user;
+        // Мгновенный отклик — цифры меняются до ответа сервера.
+        state.user = Object.assign({}, state.user, {
+          balance: Math.max(0, store.total(state.user) - amt),
+          deposit: (state.user.deposit || 0) + amt
+        });
+        renderHeader(); renderDeposit();
         const r = await store.depositMoney(state.key, amt);
         setBusy(false);
         if (r.ok) {
@@ -1246,7 +1551,11 @@
            renderHeader(); renderDeposit();
            toast('🏦 Положено ' + number(r.amount) + ' @ на депозит');
           if (depInput) depInput.value = '';
-        } else toast(r.error, true);
+        } else {
+          state.user = store.getUser(state.key) || before;
+          renderHeader(); renderDeposit();
+          toast(r.error, true);
+        }
       });
       const btnWd = el('btn-withdraw');
       if (btnWd) btnWd.addEventListener('click', async () => {
@@ -1254,6 +1563,12 @@
         const amt = Number(depInput ? depInput.value : 0);
         if (!Number.isInteger(amt) || amt <= 0) { toast('Укажи сумму', true); return; }
         setBusy(true);
+        const before = state.user;
+        state.user = Object.assign({}, state.user, {
+          balance: store.total(state.user) + amt,
+          deposit: Math.max(0, (state.user.deposit || 0) - amt)
+        });
+        renderHeader(); renderDeposit();
         const r = await store.withdrawDeposit(state.key, amt);
         setBusy(false);
         if (r.ok) {
@@ -1261,7 +1576,11 @@
            renderHeader(); renderDeposit();
            toast('💸 Снято ' + number(r.amount) + ' @ с депозита');
           if (depInput) depInput.value = '';
-        } else toast(r.error, true);
+        } else {
+          state.user = store.getUser(state.key) || before;
+          renderHeader(); renderDeposit();
+          toast(r.error, true);
+        }
       });
       const btnAcc = el('btn-accrue');
       if (btnAcc) btnAcc.addEventListener('click', async () => {
@@ -1366,6 +1685,7 @@
         const price = Number(priceInput ? priceInput.value : 0);
         if (!cardId) { toast('Выбери карточку', true); return; }
         if (!Number.isInteger(price) || price <= 0) { toast('Укажи цену в @', true); return; }
+        if (price > (store.MAX_MARKET_PRICE || 200000000000)) { toast('Максимум на рынке — 200 млрд @', true); return; }
         setBusy(true);
         btnList.disabled = true;
         const r = await store.listCardForSale(state.key, cardId, price);
@@ -1453,11 +1773,91 @@
     const panelAdmin = el('panel-admin');
     if (panelAdmin) panelAdmin.addEventListener('click', event => {
       const button = event.target.closest('button[data-del-user]');
-      if (button) doDeleteUser(button.dataset.delUser);
+      if (button) { doDeleteUser(button.dataset.delUser); return; }
+      const addCard = event.target.closest('button[data-card-add]');
+      if (addCard) { doAdminCard(addCard.dataset.cardAdd, 'add'); return; }
+      const remCard = event.target.closest('button[data-card-remove]');
+      if (remCard) { doAdminCard(remCard.dataset.cardRemove, 'remove'); return; }
+    });
+    if (panelAdmin) panelAdmin.addEventListener('input', event => {
+      const search = event.target.closest('#admin-card-search');
+      if (!search) return;
+      state.adminCardSearch = search.value;
+      const q = search.value.trim().toLowerCase();
+      document.querySelectorAll('#admin-card-list .admin-card-item').forEach(item => {
+        item.classList.toggle('hidden', Boolean(q) && String(item.dataset.search || '').indexOf(q) === -1);
+      });
     });
 
     const btnClearHistory = el('btn-clear-history');
     if (btnClearHistory) btnClearHistory.addEventListener('click', doClearHistory);
+
+    const histList = el('history-list');
+    if (histList) histList.addEventListener('click', event => {
+      const btn = event.target.closest('.hist-del');
+      if (!btn) return;
+      doDeleteHistory(btn.dataset.delHist);
+    });
+
+    const lbList = el('leaderboard');
+    if (lbList) {
+      lbList.addEventListener('click', event => {
+        const row = event.target.closest('.lb-row');
+        if (row) openUserProfile(row.dataset.user);
+      });
+      lbList.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        const row = event.target.closest('.lb-row');
+        if (!row) return;
+        event.preventDefault();
+        openUserProfile(row.dataset.user);
+      });
+    }
+    const lbMore = el('leaderboard-more');
+    if (lbMore) lbMore.addEventListener('click', event => {
+      if (!event.target.closest('#btn-lb-more')) return;
+      state.lbPage += 1;
+      renderBank();
+    });
+
+    const closeProfileBtn = el('btn-close-profile');
+    if (closeProfileBtn) closeProfileBtn.addEventListener('click', closeUserProfile);
+    const profileModal = el('profile-modal');
+    if (profileModal) profileModal.addEventListener('click', event => {
+      if (event.target === profileModal) closeUserProfile();
+    });
+    document.addEventListener('click', event => {
+      const chip = event.target.closest('.quick-chip');
+      if (!chip) return;
+      const row = chip.closest('[data-quick-target]');
+      const input = row ? el(row.dataset.quickTarget) : null;
+      if (!input) return;
+      const whole = Math.max(0, Math.floor(store.total(state.user || {})));
+      const mode = chip.dataset.amount;
+      let value = mode === 'max' ? whole
+        : mode === 'half' ? Math.floor(whole / 2)
+        : mode === 'quarter' ? Math.floor(whole / 4)
+        : Number(mode);
+      input.value = String(value || '');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.focus();
+    });
+
+    ['to-nick', 'send-amount'].forEach(id => {
+      const node = el(id);
+      if (!node) return;
+      node.addEventListener('keydown', event => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        if (!el('btn-send').disabled) doTransfer();
+      });
+    });
+
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape') return;
+      if (state.profileViewKey) closeUserProfile();
+      else if (state.settingsOpen) closeSettings();
+    });
 
     bindSettings();
     bindWork();
@@ -1539,5 +1939,13 @@
     state.netDown = true;
     updateOfflineState();
   });
+
+  // Установка на телефон и мгновенный повторный запуск (только https/localhost).
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js').catch(() => { /* без воркера всё работает */ });
+    });
+  }
+
   boot();
 })();

@@ -4,6 +4,14 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#090b10" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="MISHA BANK" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="icon.svg" />
+  <!-- Прогреваем соединение с общей базой: первый запрос идёт без задержки DNS/TLS -->
+  <link rel="preconnect" href="https://textdb.online" crossorigin />
+  <link rel="dns-prefetch" href="https://textdb.online" />
   <title>MISHA BANK — своя валюта @</title>
   <meta name="description" content="Онлайн-банк со своей валютой @ (собаки): переводы, работа, депозит, мини-игры, карточки и рынок." />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='88'>@</text></svg>" />
@@ -84,7 +92,8 @@
       </div>
 
       <nav class="tabs" role="tablist">
-        <button class="tab active" data-tab="wallet" type="button">Счёт</button>
+        <button class="tab active" data-tab="profile" type="button">Профиль</button>
+        <button class="tab" data-tab="wallet" type="button">Счёт</button>
         <button class="tab" data-tab="send" type="button">Перевести</button>
         <button class="tab hidden" data-tab="work" type="button" id="tab-work">Работа</button>
         <button class="tab" data-tab="deposit" type="button">Депозит</button>
@@ -94,8 +103,13 @@
         <button class="tab hidden" data-tab="admin" type="button" id="tab-admin">Админ</button>
       </nav>
 
+      <!-- ---------- ПРОФИЛЬ ---------- -->
+      <section class="panel" data-panel="profile">
+        <div id="profile-view"></div>
+      </section>
+
       <!-- ---------- СЧЁТ ---------- -->
-      <section class="panel" data-panel="wallet">
+      <section class="panel hidden" data-panel="wallet">
         <div class="wallet-summary">
           <div>
             <span class="muted small">доступный баланс</span>
@@ -136,6 +150,14 @@
               <span>Сумма (@)</span>
               <input id="send-amount" type="number" min="1" step="1" inputmode="numeric" placeholder="сколько @ переводим?" />
             </label>
+            <div class="quick-amounts" data-quick-target="send-amount">
+              <button type="button" class="quick-chip" data-amount="100">100</button>
+              <button type="button" class="quick-chip" data-amount="500">500</button>
+              <button type="button" class="quick-chip" data-amount="1000">1000</button>
+              <button type="button" class="quick-chip" data-amount="quarter">¼</button>
+              <button type="button" class="quick-chip" data-amount="half">½</button>
+              <button type="button" class="quick-chip" data-amount="max">Всё</button>
+            </div>
 
             <div class="send-total">
               <div>
@@ -229,6 +251,14 @@
               <span>Сумма</span>
               <input id="deposit-input" type="number" min="1" step="1" inputmode="numeric" placeholder="сколько положить или снять" />
             </label>
+            <div class="quick-amounts" data-quick-target="deposit-input">
+              <button type="button" class="quick-chip" data-amount="100">100</button>
+              <button type="button" class="quick-chip" data-amount="500">500</button>
+              <button type="button" class="quick-chip" data-amount="1000">1000</button>
+              <button type="button" class="quick-chip" data-amount="quarter">¼</button>
+              <button type="button" class="quick-chip" data-amount="half">½</button>
+              <button type="button" class="quick-chip" data-amount="max">Всё</button>
+            </div>
             <div class="btn-row">
               <button id="btn-deposit" class="btn primary small" type="button">Положить</button>
               <button id="btn-withdraw" class="btn ghost small" type="button">Снять</button>
@@ -259,19 +289,20 @@
 
         <div class="games-grid">
           <div class="game-card">
-            <h4>🛠 Улучшения работы</h4>
-            <p class="muted small">Уровень: <strong id="work-level">1</strong> · награда за 10 тапов: <strong id="work-reward">1</strong> @</p>
-            <p class="muted small">Следующий уровень стоит <strong id="upgrade-cost">500</strong> @</p>
-            <button id="btn-upgrade" class="btn primary small" type="button">Улучшить</button>
-          </div>
-
-          <div class="game-card">
             <h4>🪙 Подброс монеты</h4>
             <p class="muted small">Ставка ×1.9 при победе.</p>
             <label class="field small-field">
               <span>Ставка @</span>
               <input id="coin-amount" type="number" min="1" step="1" inputmode="numeric" value="10" />
             </label>
+            <div class="quick-amounts" data-quick-target="coin-amount">
+              <button type="button" class="quick-chip" data-amount="100">100</button>
+              <button type="button" class="quick-chip" data-amount="500">500</button>
+              <button type="button" class="quick-chip" data-amount="1000">1000</button>
+              <button type="button" class="quick-chip" data-amount="quarter">¼</button>
+              <button type="button" class="quick-chip" data-amount="half">½</button>
+              <button type="button" class="quick-chip" data-amount="max">Всё</button>
+            </div>
             <div class="game-actions">
               <button id="btn-coin-heads" class="btn ghost small" type="button">Орёл</button>
               <button id="btn-coin-tails" class="btn ghost small" type="button">Решка</button>
@@ -286,6 +317,14 @@
               <span>Ставка @</span>
               <input id="dice-amount" type="number" min="1" step="1" inputmode="numeric" value="10" />
             </label>
+            <div class="quick-amounts" data-quick-target="dice-amount">
+              <button type="button" class="quick-chip" data-amount="100">100</button>
+              <button type="button" class="quick-chip" data-amount="500">500</button>
+              <button type="button" class="quick-chip" data-amount="1000">1000</button>
+              <button type="button" class="quick-chip" data-amount="quarter">¼</button>
+              <button type="button" class="quick-chip" data-amount="half">½</button>
+              <button type="button" class="quick-chip" data-amount="max">Всё</button>
+            </div>
             <div class="dice-guess">
               <button class="dice-btn" data-guess="1" type="button">1</button>
               <button class="dice-btn" data-guess="2" type="button">2</button>
@@ -311,12 +350,13 @@
         <div class="stats-block">
           <h4>📊 Статистика</h4>
           <div class="stats-grid">
-            <div class="stat"><span class="muted small">Заработано всего</span><strong id="stat-earned">0</strong></div>
-            <div class="stat"><span class="muted small">Тапов</span><strong id="stat-taps">0</strong></div>
-            <div class="stat"><span class="muted small">Игр сыграно</span><strong id="stat-games">0</strong></div>
-            <div class="stat"><span class="muted small">Побед</span><strong id="stat-wins">0</strong></div>
-            <div class="stat"><span class="muted small">Поставлено @</span><strong id="stat-gambled">0</strong></div>
-            <div class="stat"><span class="muted small">Лучший выигрыш</span><strong id="stat-best">0</strong></div>
+            <div class="stat"><span class="stat-ico">🎮</span><span class="muted small">Игр сыграно</span><strong id="stat-games">0</strong></div>
+            <div class="stat"><span class="stat-ico">🏅</span><span class="muted small">Побед</span><strong id="stat-wins">0</strong></div>
+            <div class="stat"><span class="stat-ico">📈</span><span class="muted small">Процент побед</span><strong id="stat-winrate">0%</strong></div>
+            <div class="stat"><span class="stat-ico">🎯</span><span class="muted small">Поставлено @</span><strong id="stat-gambled">0</strong></div>
+            <div class="stat"><span class="stat-ico">💥</span><span class="muted small">Лучший выигрыш</span><strong id="stat-best">0</strong></div>
+            <div class="stat"><span class="stat-ico">⛏️</span><span class="muted small">Тапов</span><strong id="stat-taps">0</strong></div>
+            <div class="stat"><span class="stat-ico">💰</span><span class="muted small">Заработано всего</span><strong id="stat-earned">0</strong></div>
           </div>
         </div>
       </section>
@@ -383,7 +423,7 @@
           </label>
           <label class="field">
             <span>Цена, @</span>
-            <input id="market-sell-price" class="input" type="number" min="1" step="1" inputmode="numeric" placeholder="цена" />
+            <input id="market-sell-price" class="input" type="number" min="1" max="200000000000" step="1" inputmode="numeric" placeholder="цена" />
           </label>
           <p id="market-sell-hint" class="muted small market-sell-hint">Номинал: —</p>
           <button id="btn-market-list" class="btn primary" type="button">Выставить на рынок</button>
@@ -398,6 +438,7 @@
           <p class="muted small">Рейтинг игроков по количеству @ на счёте.</p>
         </div>
         <ul id="leaderboard" class="leaderboard"></ul>
+        <div id="leaderboard-more" class="leaderboard-more"></div>
       </section>
 
       <!-- ---------- АДМИН ---------- -->
@@ -420,6 +461,14 @@
           <h3 class="section-title">Баланс игрока</h3>
           <div id="admin-card-rows" class="admin-card-rows"></div>
           <p class="note">Изменения применяются сразу.</p>
+
+          <h3 class="section-title">Карточки игрока</h3>
+          <p class="muted small">Список всех карт. Впиши количество и нажми «Выдать» или «Забрать» — карточка появится/исчезнет у игрока.</p>
+          <div class="admin-card-toolbar">
+            <input id="admin-card-search" class="admin-amount" type="text" placeholder="поиск карты" autocomplete="off" />
+            <span id="admin-card-summary" class="muted small"></span>
+          </div>
+          <div id="admin-card-list" class="admin-card-list"></div>
 
           <h3 class="section-title">Пароль игрока</h3>
           <div class="admin-card-row">
@@ -472,6 +521,21 @@
       </div>
 
       <div class="settings-section">
+        <h4 class="settings-title">Что показывать в профиле</h4>
+        <div class="settings-toggles">
+          <label class="settings-toggle"><input id="settings-show-balance" type="checkbox" /><span>💰 Баланс и деньги</span></label>
+          <label class="settings-toggle"><input id="settings-show-cards" type="checkbox" /><span>🃏 Карточки и коллекция</span></label>
+          <label class="settings-toggle"><input id="settings-show-since" type="checkbox" /><span>📅 Дата регистрации</span></label>
+          <label class="settings-toggle"><input id="settings-show-deposit" type="checkbox" /><span>🏦 Депозит</span></label>
+          <label class="settings-toggle"><input id="settings-show-stats" type="checkbox" /><span>🎮 Статистика игр</span></label>
+          <label class="settings-toggle"><input id="settings-show-achievements" type="checkbox" /><span>🏆 Достижения</span></label>
+        </div>
+        <div class="settings-actions">
+          <button id="btn-save-profile" class="btn primary small" type="button">Сохранить</button>
+        </div>
+      </div>
+
+      <div class="settings-section">
         <h4 class="settings-title">Ежедневный бонус</h4>
         <label class="settings-toggle">
           <input id="settings-daily-toggle" type="checkbox" />
@@ -481,6 +545,13 @@
           <button id="btn-save-daily" class="btn primary small" type="button">Сохранить</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <div id="profile-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card profile-modal-card">
+      <button id="btn-close-profile" class="profile-modal-close" type="button" aria-label="Закрыть профиль">✕</button>
+      <div id="public-profile-body"></div>
     </div>
   </div>
 

@@ -1,0 +1,17 @@
+{
+  "name": "MISHA BANK — своя валюта @",
+  "short_name": "MISHA BANK",
+  "description": "Онлайн-банк со своей валютой @ (собаки): переводы, работа, депозит, мини-игры, карточки и рынок.",
+  "lang": "ru",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#090b10",
+  "theme_color": "#090b10",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}
