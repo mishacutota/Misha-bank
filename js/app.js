@@ -140,19 +140,13 @@
   function updateAdminVisibility() {
     const tabAdmin = el('tab-admin');
     if (tabAdmin) tabAdmin.classList.toggle('hidden', !state.isAdmin);
-    // У админа остаются только «Топ» и «Админ панель», остальные вкладки убраны.
-    const ADMIN_TABS = { bank: true, admin: true };
+    // Все обычные вкладки (включая «Работа») доступны и игрокам, и админу.
     document.querySelectorAll('.tab').forEach(tab => {
-      const name = tab.dataset.tab;
-      if (name === 'admin') return;
-      const hide = state.isAdmin ? !ADMIN_TABS[name] : (name === 'work');
-      tab.classList.toggle('hidden', hide);
+      if (tab.dataset.tab !== 'admin') tab.classList.remove('hidden');
     });
-    if (state.isAdmin) {
+    if (!state.isAdmin) {
       const active = document.querySelector('.tab.active');
-      if (!active || !ADMIN_TABS[active.dataset.tab]) switchTab('bank');
-    } else if (document.querySelector('.tab.active') && document.querySelector('.tab.active').dataset.tab === 'admin') {
-      switchTab('profile');
+      if (active && active.dataset.tab === 'admin') switchTab('profile');
     }
     const dailyBanner = el('daily-banner');
     if (dailyBanner) dailyBanner.classList.toggle('hidden', state.isAdmin || !(state.user && state.user.dailyEnabled !== false));
